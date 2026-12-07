@@ -104,6 +104,7 @@ const searchToggle = document.getElementById('searchToggle');
 const authScreen = document.getElementById('authScreen');
 const authForm = document.getElementById('authForm');
 const authNameField = document.getElementById('authNameField');
+const authHospitalField = document.getElementById('authHospitalField');
 const authEmailField = document.getElementById('authEmailField');
 const authPhoneField = document.getElementById('authPhoneField');
 const authPasswordField = document.getElementById('authPasswordField');
@@ -628,6 +629,8 @@ function openDataModal(type, record = null) {
       fields: `<label class="form-field">Doctor name<input name="name" required maxlength="150" placeholder="e.g. Dr. Asha Kumar" /></label>
         <div class="form-row"><label class="form-field">Department<select name="department" required><option value="">Select department</option>${departments.map((department) => `<option value="${safe(department.name)}">${safe(department.name)}</option>`).join('')}</select></label>
         <label class="form-field">Status<select name="status" required><option>Available</option><option>In consultation</option></select></label></div>
+        <div class="form-row"><label class="form-field">Doctor type<select name="serviceType" required><option value="appointment">Appointment doctor</option><option value="emergency">Emergency doctor</option></select></label>
+        <label class="form-field">Minimum charge (₹)<input name="consultationFee" type="number" min="0" step="1" value="0" required /></label></div>
         <div class="form-row"><label class="form-field">Experience<input name="experience" maxlength="50" placeholder="e.g. 5 years" /></label>
         <label class="form-field">Patient visits<input name="patients" type="number" min="0" step="1" value="0" required /></label></div>
         <label class="form-field">Card color<select name="color"><option value="mint">Mint</option><option value="blue">Blue</option><option value="peach">Peach</option><option value="lavender">Lavender</option><option value="rose">Rose</option></select></label>`
@@ -683,7 +686,7 @@ function openDataModal(type, record = null) {
   if (record) dataModalSubmit.textContent = 'Save changes';
   if (record) {
     const values = type === 'doctor'
-      ? { name: record.name, department: record.department, status: record.status, experience: record.experience, patients: record.patients, color: record.color }
+      ? { name: record.name, department: record.department, status: record.status, experience: record.experience, patients: record.patients, color: record.color, serviceType: record.serviceType || 'appointment', consultationFee: record.consultationFee ?? 0 }
       : type === 'department'
         ? { name: record.name, description: record.description, doctors: record.doctors, patients: record.patients, icon: record.icon, color: record.color }
         : type === 'patient'
@@ -911,8 +914,13 @@ function openDetailModal(type, name) {
 function updateDoctorOptions() {
   const departmentField = document.getElementById('appointmentForm').elements.department;
   const doctorField = document.getElementById('appointmentForm').elements.doctor;
+  const typeField = document.getElementById('appointmentForm').elements.appointmentType;
   const selectedDepartment = departmentField.value;
-  const availableDoctors = doctors.filter((doctor) => !selectedDepartment || doctor.department === selectedDepartment);
+  const serviceType = typeField?.value || 'appointment';
+  const availableDoctors = doctors.filter((doctor) =>
+    (doctor.serviceType || 'appointment') === serviceType &&
+    (!selectedDepartment || doctor.department === selectedDepartment)
+  );
   doctorField.innerHTML = `<option value="">Select doctor</option>${availableDoctors.map((doctor) => `<option value="${safe(doctor.name)}">${safe(doctor.name)}</option>`).join('')}`;
 }
 
@@ -1021,6 +1029,10 @@ function closeProfileModal() {
 function setAuthMode(mode, message = '') {
   authScreen.hidden = false;
   appShell.hidden = true;
+  const publicCard = document.getElementById('publicBookingCard');
+  if (publicCard) publicCard.hidden = true;
+  const adminCard = authScreen.querySelector('.auth-card:not(.public-booking-card)');
+  if (adminCard) adminCard.hidden = false;
   authForm.hidden = mode === 'error';
   otpForm.hidden = true;
   if (resetForm) resetForm.hidden = true;
@@ -1042,6 +1054,8 @@ function setAuthMode(mode, message = '') {
     authTitle.textContent = 'Create Admin Account';
     authIntro.textContent = 'Enter your details to create an administrator account.';
     if (authNameField) authNameField.hidden = false;
+    if (authHospitalField) authHospitalField.hidden = false;
+    authForm.elements.hospitalName.required = true;
     if (authEmailField) authEmailField.hidden = false;
     if (authPhoneField) authPhoneField.hidden = false;
     if (authPasswordField) authPasswordField.hidden = false;
@@ -1064,6 +1078,8 @@ function setAuthMode(mode, message = '') {
     authTitle.textContent = 'Admin Sign In';
     authIntro.textContent = 'Sign in with your email or mobile number and password.';
     if (authNameField) authNameField.hidden = true;
+    if (authHospitalField) authHospitalField.hidden = true;
+    authForm.elements.hospitalName.required = false;
     if (authEmailField) authEmailField.hidden = false;
     if (authPhoneField) authPhoneField.hidden = false;
     if (authPasswordField) authPasswordField.hidden = false;
@@ -1089,6 +1105,8 @@ function setAuthMode(mode, message = '') {
     authTitle.textContent = 'Reset Admin Password';
     authIntro.textContent = 'Enter your registered email or mobile number to receive a verification code.';
     if (authNameField) authNameField.hidden = true;
+    if (authHospitalField) authHospitalField.hidden = true;
+    authForm.elements.hospitalName.required = false;
     if (authEmailField) authEmailField.hidden = false;
     if (authPhoneField) authPhoneField.hidden = true;
     if (authPasswordField) authPasswordField.hidden = true;
@@ -1199,11 +1217,13 @@ async function checkAuthentication() {
     smsConfigured = Boolean(status.smsConfigured);
     demoOtpEnabled = Boolean(status.demoOtpEnabled);
     demoSmsEnabled = Boolean(status.demoSmsEnabled);
-    if (status.authenticated && status.admin) {
+    const patientMode = new URLSearchParams(window.location.search).has('patient');
+    if (patientMode) {
+      showPublicBookingView();
+    } else if (status.authenticated && status.admin) {
       enterApplication(status.admin);
     } else {
-      const mode = status.setupRequired ? 'setup' : 'login';
-      setAuthMode(mode);
+      showPublicBookingView();
     }
   } catch (error) {
     setAuthMode('error', error.message || 'Could not reach the backend. Start the backend and MySQL, then retry.');
@@ -1444,6 +1464,7 @@ function updateAppointmentSmsRequirement() {
 appointmentSmsConsent.addEventListener('change', updateAppointmentSmsRequirement);
 updateAppointmentSmsRequirement();
 appointmentForm.elements.department.addEventListener('change', updateDoctorOptions);
+appointmentForm.elements.appointmentType.addEventListener('change', updateDoctorOptions);
 updateDoctorOptions();
 
 appointmentForm.addEventListener('submit', async (event) => {
@@ -1463,7 +1484,8 @@ appointmentForm.addEventListener('submit', async (event) => {
         date,
         time: String(data.get('time')),
         doctor: String(data.get('doctor')),
-        department: String(data.get('department'))
+        department: String(data.get('department')),
+        appointmentType: String(data.get('appointmentType'))
       })
     });
     appointments.unshift(appointment);
@@ -1543,9 +1565,10 @@ authForm.addEventListener('submit', async (event) => {
       const email = String(data.get('email') || '').trim();
       const phone = String(data.get('phone') || '').trim();
       const password = String(data.get('password') || '');
+      const hospitalName = String(data.get('hospitalName') || '').trim();
       const result = await apiRequest('auth/register', {
         method: 'POST',
-        body: JSON.stringify({ name, email, phone, password })
+        body: JSON.stringify({ name, email, phone, password, hospitalName })
       });
       authForm.reset();
       if (result.authenticated && result.admin) {
@@ -1855,7 +1878,9 @@ dataForm.addEventListener('submit', async (event) => {
       status: String(data.get('status')),
       experience: String(data.get('experience')).trim(),
       patients: String(data.get('patients')),
-      color: String(data.get('color'))
+      color: String(data.get('color')),
+      serviceType: String(data.get('serviceType')),
+      consultationFee: String(data.get('consultationFee'))
     };
   } else if (dataType === 'department') {
     endpoint = `departments${editedRecord ? `/${encodeURIComponent(editedRecord.id)}` : ''}`;
@@ -1994,4 +2019,111 @@ document.addEventListener('keydown', (event) => {
 });
 
 applyPreferences();
+const publicBookingCard = document.getElementById('publicBookingCard');
+const publicBookingToggle = document.getElementById('publicBookingToggle');
+const publicBookingBack = document.getElementById('publicBookingBack');
+const publicBookingForm = document.getElementById('publicBookingForm');
+const publicBookingMessage = document.getElementById('publicBookingMessage');
+
+function showPublicBookingView() {
+  authScreen.hidden = false;
+  appShell.hidden = true;
+  const adminCard = authScreen.querySelector('.auth-card:not(.public-booking-card)');
+  if (adminCard) adminCard.hidden = true;
+  publicBookingCard.hidden = false;
+  const dateField = publicBookingForm.elements.date;
+  dateField.min = localDateISO();
+  if (!dateField.value) dateField.value = localDateISO();
+  loadPublicHospitals();
+}
+
+async function loadPublicHospitals() {
+  const hospitalField = publicBookingForm.elements.hospitalId;
+  try {
+    const hospitals = await apiRequest('public/hospitals');
+    hospitalField.innerHTML = '<option value="">Select a hospital</option>' + hospitals.map((hospital) =>
+      `<option value="${hospital.id}">${safe(hospital.name)}${hospital.city ? ` · ${safe(hospital.city)}` : ''}</option>`
+    ).join('');
+  } catch (error) {
+    hospitalField.innerHTML = '<option value="">Hospitals unavailable</option>';
+  }
+}
+
+async function loadPublicDoctors(hospitalId) {
+  const doctorField = publicBookingForm.elements.doctorId;
+  const appointmentType = publicBookingForm.elements.appointmentType.value;
+  doctorField.innerHTML = '<option value="">Loading doctors...</option>';
+  if (!hospitalId) {
+    doctorField.innerHTML = '<option value="">Select a hospital first</option>';
+    return;
+  }
+  try {
+    const result = await apiRequest(`public/hospitals/${encodeURIComponent(hospitalId)}/doctors`);
+    const matchingDoctors = result.doctors.filter((doctor) => (doctor.service_type || 'appointment') === appointmentType);
+    doctorField.innerHTML = '<option value="">Select a doctor</option>' + matchingDoctors.map((doctor) =>
+      `<option value="${doctor.id}">${safe(doctor.name)} · ${safe(doctor.department)} · ₹${Number(doctor.consultation_fee || 0).toLocaleString('en-IN')}</option>`
+    ).join('');
+  } catch (error) {
+    doctorField.innerHTML = '<option value="">Doctors unavailable</option>';
+  }
+}
+
+publicBookingToggle?.addEventListener('click', () => {
+  showPublicBookingView();
+});
+publicBookingBack?.addEventListener('click', () => {
+  setAuthMode('login');
+});
+publicBookingForm.elements.hospitalId.addEventListener('change', (event) => {
+  loadPublicDoctors(event.target.value);
+});
+publicBookingForm.elements.appointmentType.addEventListener('change', () => {
+  loadPublicDoctors(publicBookingForm.elements.hospitalId.value);
+  const emergency = publicBookingForm.elements.appointmentType.value === 'emergency';
+  publicBookingForm.elements.date.parentElement.hidden = emergency;
+  publicBookingForm.elements.time.parentElement.hidden = emergency;
+  publicBookingForm.elements.date.required = !emergency;
+  publicBookingForm.elements.time.required = !emergency;
+});
+publicBookingForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const submitButton = publicBookingForm.querySelector('button[type="submit"]');
+  submitButton.disabled = true;
+  publicBookingMessage.hidden = true;
+  const data = new FormData(publicBookingForm);
+  try {
+    const result = await apiRequest('public/appointments', {
+      method: 'POST',
+      body: JSON.stringify({
+        hospitalId: Number(data.get('hospitalId')),
+        doctorId: Number(data.get('doctorId')),
+        appointmentType: String(data.get('appointmentType')),
+        patient: String(data.get('patient')).trim(),
+        patientPhone: normalizeMobilePhone(String(data.get('patientPhone') || '')),
+        date: String(data.get('date')),
+        time: String(data.get('time'))
+      })
+    });
+    publicBookingMessage.className = 'auth-message success';
+    const hospitalName = publicBookingForm.elements.hospitalId.selectedOptions[0]?.textContent || 'Selected hospital';
+    publicBookingMessage.innerHTML = `Booking confirmed. Reference: <strong>${safe(result.id)}</strong>. Status: Pending confirmation.<br><button type="button" id="printBookingProof" class="button button-primary" style="margin-top:10px">Print booking proof</button>`;
+    publicBookingMessage.hidden = false;
+    document.getElementById('printBookingProof')?.addEventListener('click', () => {
+      const printWindow = window.open('', '_blank', 'width=800,height=900');
+      if (!printWindow) return;
+      printWindow.document.write(`<html><head><title>Appointment Proof</title><style>body{font-family:Arial,sans-serif;padding:40px;color:#172b4d}h1{color:#16a995}.proof{border:2px solid #16a995;border-radius:12px;padding:24px}.row{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:10px 0}.fee{font-size:20px;font-weight:bold}@media print{button{display:none}}</style></head><body><h1>CarePoint Appointment Proof</h1><div class="proof"><div class="row"><span>Reference</span><strong>${safe(result.id)}</strong></div><div class="row"><span>Hospital</span><strong>${safe(hospitalName)}</strong></div><div class="row"><span>Patient</span><strong>${safe(result.patient)}</strong></div><div class="row"><span>Service</span><strong>${safe(result.appointmentType === 'emergency' ? 'Emergency care' : 'Scheduled appointment')}</strong></div><div class="row"><span>Doctor</span><strong>${safe(result.doctor)}</strong></div><div class="row"><span>Department</span><strong>${safe(result.department)}</strong></div><div class="row"><span>Date & Time</span><strong>${safe(formatDate(result.date))} · ${safe(formatTime(result.time))}</strong></div><div class="row"><span>Status</span><strong>${safe(result.status)}</strong></div><div class="row"><span>Minimum charge</span><span class="fee">₹${Number(result.consultationFee || 0).toLocaleString('en-IN')}</span></div></div><p>Present this proof at the hospital reception. This booking is valid only for the named hospital.</p></body></html>`);
+      printWindow.document.close();
+      printWindow.focus();
+      printWindow.print();
+    });
+    publicBookingForm.elements.patient.value = '';
+    publicBookingForm.elements.patientPhone.value = '';
+  } catch (error) {
+    publicBookingMessage.className = 'auth-message';
+    publicBookingMessage.textContent = error.message;
+    publicBookingMessage.hidden = false;
+  } finally {
+    submitButton.disabled = false;
+  }
+});
 checkAuthentication();

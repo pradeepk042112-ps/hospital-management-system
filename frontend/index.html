@@ -4,13 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#f5f8fc" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="manifest" href="manifest.webmanifest" />
   <title>CarePoint | Hospital Management</title>
-  <link rel="stylesheet" href="style.css" />
-  <script src="script.js?v=mobile-format-20261013" defer></script>
+  <link rel="stylesheet" href="style.css?v=patient-public-20261207" />
+  <script src="script.js?v=patient-public-20261207" defer></script>
 </head>
 <body>
   <main class="auth-screen" id="authScreen" aria-labelledby="authTitle">
-    <section class="auth-card">
+    <section class="auth-card" hidden>
       <a class="brand auth-brand" href="#" aria-label="CarePoint"><span class="brand-mark">CP</span><span>care<span class="brand-light">point</span><small>HOSPITAL MANAGEMENT</small></span></a>
       <span class="eyebrow" id="authEyebrow">SECURE ADMIN ACCESS</span>
       <h1 id="authTitle">Admin sign in</h1>
@@ -18,6 +22,7 @@
       <p class="auth-message" id="authMessage" role="status" aria-live="polite" hidden></p>
       <form id="authForm">
         <label class="form-field" id="authNameField" hidden>Full name<input name="name" maxlength="100" autocomplete="name" placeholder="e.g. Dr. Rajesh Sharma" /></label>
+        <label class="form-field" id="authHospitalField" hidden>Hospital name<input name="hospitalName" maxlength="150" placeholder="e.g. City Care Hospital" /></label>
         <label class="form-field" id="authEmailField">Email address<input name="email" type="email" maxlength="150" autocomplete="email" placeholder="admin@example.com" /></label>
         <label class="form-field" id="authPhoneField"><span id="authPhoneLabel">Mobile number</span><input name="phone" type="tel" maxlength="20" autocomplete="tel" placeholder="e.g. 9876543210" /></label>
         <label class="form-field" id="authPasswordField">Password<input name="password" type="password" required minlength="6" maxlength="200" autocomplete="current-password" placeholder="Enter password (min 6 characters)" /></label>
@@ -41,9 +46,30 @@
       <div class="auth-links" style="display:flex; flex-direction:column; gap:4px; margin-top:12px; text-align:center;">
         <button class="auth-mode-toggle" id="authRegisterToggle" type="button">New admin? Create an account</button>
         <button class="auth-mode-toggle" id="authForgotToggle" type="button">Forgot / Reset password?</button>
+        <button class="auth-mode-toggle" id="publicBookingToggle" type="button">Patient? Find a hospital and book</button>
         <button class="auth-mode-toggle" id="authModeToggle" type="button" hidden>Retry connection</button>
       </div>
       <p class="auth-footnote">Hospital records are available only after admin sign in.</p>
+    </section>
+    <section class="auth-card public-booking-card" id="publicBookingCard">
+      <a class="brand auth-brand" href="#" aria-label="CarePoint"><span class="brand-mark">CP</span><span>care<span class="brand-light">point</span><small>PATIENT APPOINTMENT BOOKING</small></span></a>
+      <span class="eyebrow">PUBLIC APPOINTMENT</span>
+      <h1>Choose a hospital</h1>
+      <p class="auth-intro">Select any registered hospital and book an appointment.</p>
+      <form id="publicBookingForm">
+        <label class="form-field">Hospital<select name="hospitalId" required><option value="">Loading hospitals...</option></select></label>
+        <label class="form-field">Service type<select name="appointmentType" required><option value="appointment">Scheduled appointment</option><option value="emergency">Emergency / immediate care</option></select></label>
+        <label class="form-field">Doctor<select name="doctorId" required><option value="">Select a hospital first</option></select></label>
+        <label class="form-field">Patient name<input name="patient" required maxlength="150" placeholder="Full patient name" /></label>
+        <label class="form-field">Mobile number (optional)<input name="patientPhone" type="tel" maxlength="20" autocomplete="tel" placeholder="9876543210" /></label>
+        <div class="form-row">
+          <label class="form-field">Date<input name="date" type="date" required /></label>
+          <label class="form-field">Time<input name="time" type="time" required /></label>
+        </div>
+        <p class="auth-message" id="publicBookingMessage" role="status" aria-live="polite" hidden></p>
+        <button class="button button-primary auth-submit" type="submit">Book appointment</button>
+        <button class="auth-mode-toggle public-back-button" id="publicBookingBack" type="button">Back to admin sign in</button>
+      </form>
     </section>
   </main>
 
@@ -114,6 +140,7 @@
       <form id="appointmentForm">
         <label class="form-field">Patient name<input name="patient" required placeholder="e.g. Aanya Sharma" /></label>
         <label class="form-field">Patient mobile for SMS (optional)<input name="patientPhone" type="tel" maxlength="20" autocomplete="tel" placeholder="9876543210 or +919876543210" title="Enter a 10-digit Indian mobile or include your country code." /></label>
+        <label class="form-field">Booking type<select name="appointmentType" required><option value="appointment">Scheduled appointment</option><option value="emergency">Emergency / immediate care</option></select></label>
         <label class="check-field"><input name="smsConsent" type="checkbox" /><span>Patient has agreed to receive an appointment confirmation SMS and a reminder 24 hours before.</span></label>
         <div class="form-row">
           <label class="form-field">Department<select name="department" required><option value="">Loading departments...</option></select></label>

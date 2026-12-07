@@ -1,0 +1,10 @@
+{
+  "name": "CarePoint Patient Booking",
+  "short_name": "CarePoint",
+  "description": "Search registered hospitals and book scheduled or emergency appointments.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f5f8fc",
+  "theme_color": "#16a995",
+  "scope": "./"
+}

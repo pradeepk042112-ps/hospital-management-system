@@ -85,6 +85,21 @@ async function ensureAuthTables() {
   if (!authTablesReady) {
     authTablesReady = (async () => {
       await db.query(`
+        CREATE TABLE IF NOT EXISTS hospitals (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+          name VARCHAR(150) NOT NULL,
+          address VARCHAR(255) NULL,
+          city VARCHAR(100) NULL,
+          state VARCHAR(100) NULL,
+          phone VARCHAR(20) NULL,
+          active TINYINT(1) NOT NULL DEFAULT 1,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          UNIQUE KEY unique_hospital_name (name)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await db.query('INSERT IGNORE INTO hospitals (id, name) VALUES (1, ?)', ['CarePoint Hospital']);
+      await db.query(`
         CREATE TABLE IF NOT EXISTS admins (
           id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
           name VARCHAR(100) NOT NULL,
@@ -98,6 +113,12 @@ async function ensureAuthTables() {
           UNIQUE KEY unique_admin_mobile_phone (mobile_phone)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
+      const [hospitalColumns] = await db.query("SHOW COLUMNS FROM admins LIKE 'hospital_id'");
+      if (!hospitalColumns.length) {
+        await db.query('ALTER TABLE admins ADD COLUMN hospital_id BIGINT UNSIGNED NULL AFTER mobile_phone');
+        await db.query('ALTER TABLE admins ADD KEY idx_admins_hospital (hospital_id)');
+      }
+      await db.query('UPDATE admins SET hospital_id = 1 WHERE hospital_id IS NULL');
       const [phoneColumns] = await db.query("SHOW COLUMNS FROM admins LIKE 'mobile_phone'");
       if (!phoneColumns.length) await db.query('ALTER TABLE admins ADD COLUMN mobile_phone VARCHAR(20) NULL AFTER email');
       const [phoneIndexes] = await db.query("SHOW INDEX FROM admins WHERE Key_name = 'unique_admin_mobile_phone'");
@@ -176,15 +197,25 @@ function clearSessionCookie(res) {
 }
 
 function publicAdmin(admin) {
-  return { id: admin.id, name: admin.name, email: admin.email, phone: admin.mobile_phone || admin.phone || '', role: admin.role };
+  return {
+    id: admin.id,
+    name: admin.name,
+    email: admin.email,
+    phone: admin.mobile_phone || admin.phone || '',
+    role: admin.role,
+    hospitalId: admin.hospital_id || admin.hospitalId || null,
+    hospitalName: admin.hospital_name || ''
+  };
 }
 
 async function getAdminForToken(token) {
   if (!token) return null;
   const [rows] = await db.execute(`
-    SELECT admins.id, admins.name, admins.email, admins.mobile_phone, admins.role
+    SELECT admins.id, admins.name, admins.email, admins.mobile_phone, admins.role,
+           admins.hospital_id, hospitals.name AS hospital_name
     FROM admin_sessions
     INNER JOIN admins ON admins.id = admin_sessions.admin_id
+    LEFT JOIN hospitals ON hospitals.id = admins.hospital_id
     WHERE admin_sessions.token_hash = ? AND admin_sessions.expires_at > NOW()
     LIMIT 1
   `, [hashSessionToken(token)]);
@@ -428,13 +459,18 @@ app.post('/api/auth/register', async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const phone = normalizeMobilePhone(req.body?.phone);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const hospitalName = typeof req.body?.hospitalName === 'string' ? req.body.hospitalName.trim() : '';
   if (!validAdminDetails(name, email, phone, password)) {
     return res.status(400).json({ message: 'Enter full name, valid email, 10-digit mobile number, and password (at least 6 characters).' });
+  }
+  if (!hospitalName || hospitalName.length > 150) {
+    return res.status(400).json({ message: 'Hospital name is required.' });
   }
 
   let connection;
   try {
     await ensureAuthTables();
+    await ensureDashboardTables();
     connection = await db.getConnection();
 
     const [existing] = await connection.execute(
@@ -447,22 +483,37 @@ app.post('/api/auth/register', async (req, res) => {
     }
 
     const passwordHash = await hashPassword(password);
-    const [result] = await connection.execute(
-      'INSERT INTO admins (name, email, mobile_phone, role, password_hash) VALUES (?, ?, ?, ?, ?)',
-      [name, email, phone, 'Administrator', passwordHash]
-    );
+    const [hospitalRows] = await connection.execute('SELECT id FROM hospitals WHERE name = ? LIMIT 1', [hospitalName]);
+    if (hospitalRows.length) {
+      return res.status(409).json({ message: 'An account or hospital with this name is already registered. Ask the hospital administrator to add you.' });
+    }
 
-    const newAdmin = { id: result.insertId, name, email, mobile_phone: phone, role: 'Administrator' };
+    await connection.beginTransaction();
+    const [hospitalResult] = await connection.execute(
+      'INSERT INTO hospitals (name) VALUES (?)',
+      [hospitalName]
+    );
+    const hospitalId = hospitalResult.insertId;
+    const [result] = await connection.execute(
+      'INSERT INTO admins (name, email, mobile_phone, hospital_id, role, password_hash) VALUES (?, ?, ?, ?, ?, ?)',
+      [name, email, phone, hospitalId, 'Administrator', passwordHash]
+    );
+    await seedHospitalDefaults(connection, hospitalId);
+
+    const newAdmin = { id: result.insertId, name, email, mobile_phone: phone, hospital_id: hospitalId, hospital_name: hospitalName, role: 'Administrator' };
 
     if (isTwilioConfigured() && !isDemoOtpEnabled()) {
       const challenge = await createOtpChallenge(connection, result.insertId, phone);
+      await connection.commit();
       return res.status(201).json({ otpRequired: true, ...challenge, phoneMasked: maskPhone(phone) });
     }
 
     const sessionToken = await createAdminSession(connection, result.insertId);
+    await connection.commit();
     setSessionCookie(res, sessionToken);
     res.status(201).json({ authenticated: true, admin: publicAdmin(newAdmin), message: 'Admin account create ho gaya.' });
   } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
     console.error('Admin registration error:', error.message);
     if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'Is email ya mobile number se admin already registered hai.' });
     res.status(500).json({ message: 'Admin account create nahi ho paaya.' });
@@ -491,21 +542,27 @@ app.post('/api/auth/login', async (req, res) => {
   try {
     await ensureAuthTables();
     let rows = [];
+    const loginSelect = `
+      SELECT admins.id, admins.name, admins.email, admins.mobile_phone, admins.role, admins.password_hash,
+             admins.hospital_id, hospitals.name AS hospital_name
+      FROM admins
+      LEFT JOIN hospitals ON hospitals.id = admins.hospital_id
+    `;
     if (email && phone) {
       const [r] = await db.execute(
-        'SELECT id, name, email, mobile_phone, role, password_hash FROM admins WHERE email = ? OR mobile_phone = ? LIMIT 1',
+        `${loginSelect} WHERE admins.email = ? OR admins.mobile_phone = ? LIMIT 1`,
         [email, phone]
       );
       rows = r;
     } else if (email) {
       const [r] = await db.execute(
-        'SELECT id, name, email, mobile_phone, role, password_hash FROM admins WHERE email = ? LIMIT 1',
+        `${loginSelect} WHERE admins.email = ? LIMIT 1`,
         [email]
       );
       rows = r;
     } else {
       const [r] = await db.execute(
-        'SELECT id, name, email, mobile_phone, role, password_hash FROM admins WHERE mobile_phone = ? LIMIT 1',
+        `${loginSelect} WHERE admins.mobile_phone = ? LIMIT 1`,
         [phone]
       );
       rows = r;
@@ -606,9 +663,10 @@ app.post('/api/auth/verify-otp', async (req, res) => {
     const [rows] = await connection.execute(`
       SELECT challenges.admin_id, challenges.attempts, challenges.demo_mode, challenges.otp_hash,
       admins.id, admins.name, admins.email,
-      admins.mobile_phone, admins.role
+      admins.mobile_phone, admins.role, admins.hospital_id, hospitals.name AS hospital_name
       FROM admin_login_challenges AS challenges
       INNER JOIN admins ON admins.id = challenges.admin_id
+      LEFT JOIN hospitals ON hospitals.id = admins.hospital_id
       WHERE challenges.challenge_hash = ? AND challenges.expires_at > NOW()
       LIMIT 1
     `, [challengeHash]);
@@ -709,9 +767,11 @@ app.post('/api/auth/reset-password', async (req, res) => {
     const challengeHash = hashSessionToken(challengeToken);
     const [rows] = await connection.execute(`
       SELECT challenges.admin_id, challenges.attempts, challenges.demo_mode, challenges.otp_hash,
-      admins.id, admins.name, admins.email, admins.mobile_phone, admins.role
+      admins.id, admins.name, admins.email, admins.mobile_phone, admins.role,
+      admins.hospital_id, hospitals.name AS hospital_name
       FROM admin_login_challenges AS challenges
       INNER JOIN admins ON admins.id = challenges.admin_id
+      LEFT JOIN hospitals ON hospitals.id = admins.hospital_id
       WHERE challenges.challenge_hash = ? AND challenges.expires_at > NOW()
       LIMIT 1
     `, [challengeHash]);
@@ -754,6 +814,120 @@ app.post('/api/auth/reset-password', async (req, res) => {
     res.status(error.status || 500).json({ message: error.status ? error.message : 'Could not reset password.' });
   } finally {
     if (connection) connection.release();
+  }
+});
+
+// Public hospital directory and patient booking APIs
+app.get('/api/public/hospitals', async (req, res) => {
+  try {
+    await ensureAuthTables();
+    const [rows] = await db.execute(`
+      SELECT id, name, address, city, state, phone
+      FROM hospitals
+      WHERE active = 1
+      ORDER BY name ASC
+    `);
+    res.json(rows);
+  } catch (error) {
+    console.error('Public hospitals fetch error:', error.message);
+    res.status(500).json({ message: 'Hospitals could not be loaded.' });
+  }
+});
+
+app.get('/api/public/hospitals/:hospitalId/doctors', async (req, res) => {
+  try {
+    await ensureAuthTables();
+    await ensureDashboardTables();
+    const hospitalId = Number(req.params.hospitalId);
+    if (!Number.isInteger(hospitalId) || hospitalId < 1) {
+      return res.status(400).json({ message: 'Invalid hospital.' });
+    }
+    const [hospitalRows] = await db.execute('SELECT id, name FROM hospitals WHERE id = ? AND active = 1 LIMIT 1', [hospitalId]);
+    if (!hospitalRows.length) return res.status(404).json({ message: 'Hospital not found.' });
+    const [rows] = await db.execute(`
+      SELECT doctors.id, doctors.name, doctors.initials, doctors.color,
+             doctors.patient_count AS patients, doctors.status, doctors.experience,
+             doctors.service_type, doctors.consultation_fee,
+             departments.name AS department
+      FROM doctors
+      INNER JOIN departments ON departments.id = doctors.department_id
+      WHERE doctors.hospital_id = ? AND departments.hospital_id = ?
+      ORDER BY departments.name, doctors.name
+    `, [hospitalId, hospitalId]);
+    res.json({ hospital: hospitalRows[0], doctors: rows });
+  } catch (error) {
+    console.error('Public doctors fetch error:', error.message);
+    res.status(500).json({ message: 'Hospital doctors could not be loaded.' });
+  }
+});
+
+app.get('/api/public/health', (req, res) => {
+  res.json({ success: true, service: 'CarePoint Patient Booking' });
+});
+
+app.post('/api/public/appointments', async (req, res) => {
+  const body = req.body || {};
+  const hospitalId = Number(body.hospitalId);
+  const patient = typeof body.patient === 'string' ? body.patient.trim() : '';
+  const patientPhone = normalizeMobilePhone(body.patientPhone);
+  const doctorId = Number(body.doctorId);
+  const appointmentType = body.appointmentType === 'emergency' ? 'emergency' : 'appointment';
+  const date = body.date;
+  const time = body.time;
+  if (!Number.isInteger(hospitalId) || hospitalId < 1 || !patient || patient.length > 150 ||
+      !Number.isInteger(doctorId) || doctorId < 1 ||
+      (appointmentType === 'appointment' && (!validDate(date) || !validTime(time)))) {
+    return res.status(400).json({ message: 'Hospital, patient, doctor, valid date and time are required.' });
+  }
+  if (patientPhone && !validMobilePhone(patientPhone)) {
+    return res.status(400).json({ message: 'Enter a valid mobile number in +country code format.' });
+  }
+  try {
+    await ensureAuthTables();
+    await ensureDashboardTables();
+    await ensureAppointmentsTable();
+    const [doctorRows] = await db.execute(`
+      SELECT doctors.name, doctors.hospital_id, doctors.service_type, doctors.consultation_fee,
+             departments.name AS department
+      FROM doctors
+      INNER JOIN departments ON departments.id = doctors.department_id
+      WHERE doctors.id = ? AND doctors.hospital_id = ? AND departments.hospital_id = ?
+      LIMIT 1
+    `, [doctorId, hospitalId, hospitalId]);
+    if (!doctorRows.length) return res.status(400).json({ message: 'This doctor is not available at the selected hospital.' });
+    if (doctorRows[0].service_type !== appointmentType) {
+      return res.status(400).json({ message: appointmentType === 'emergency'
+        ? 'Please select an emergency doctor.'
+        : 'Please select an appointment doctor.' });
+    }
+    const appointmentCode = `APT-${Date.now().toString(36).toUpperCase()}-${randomBytes(3).toString('hex').toUpperCase()}`;
+    const emergencyNow = appointmentType === 'emergency';
+    const now = localNowDateTime();
+    const appointmentDate = emergencyNow ? now.date : date;
+    const appointmentTime = emergencyNow ? now.time : time;
+    const [result] = await db.execute(`
+      INSERT INTO appointments
+      (appointment_code, hospital_id, admin_id, patient_name, patient_phone, sms_consent, doctor_name, department, appointment_type, consultation_fee, appointment_date, appointment_time, status)
+      VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
+    `, [
+      appointmentCode, hospitalId, patient, patientPhone || null, patientPhone ? 1 : 0,
+      doctorRows[0].name, doctorRows[0].department, appointmentType, doctorRows[0].consultation_fee,
+      appointmentDate, appointmentTime
+    ]);
+    res.status(201).json({
+      id: appointmentCode,
+      patient,
+      doctor: doctorRows[0].name,
+      department: doctorRows[0].department,
+      date: appointmentDate,
+      time: appointmentTime,
+      appointmentType,
+      consultationFee: doctorRows[0].consultation_fee,
+      status: 'Pending'
+    });
+  } catch (error) {
+    console.error('Public appointment booking error:', error.message);
+    res.status(500).json({ message: 'Appointment could not be booked.' });
   }
 });
 
@@ -811,8 +985,8 @@ app.get('/api/admins', async (req, res) => {
   try {
     if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to continue.' });
     const [admins] = await db.execute(
-      'SELECT id, name, email, role, created_at AS createdAt FROM admins WHERE id = ?',
-      [req.admin.id]
+      'SELECT id, name, email, role, created_at AS createdAt FROM admins WHERE hospital_id = ? ORDER BY created_at, id',
+      [req.admin.hospital_id || 1]
     );
     res.json(admins);
   } catch (error) {
@@ -827,12 +1001,16 @@ app.post('/api/admins', async (req, res) => {
   const phone = normalizeMobilePhone(req.body?.phone);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (!validAdminDetails(name, email, phone, password)) {
-    return res.status(400).json({ message: 'Enter a name, valid email, E.164 mobile number (+country code), and password with at least 10 characters.' });
+    return res.status(400).json({ message: 'Enter a name, valid email, E.164 mobile number (+country code), and password with at least 6 characters.' });
   }
   try {
+    const hospitalId = req.admin?.hospital_id || 1;
     const passwordHash = await hashPassword(password);
-    const [result] = await db.execute('INSERT INTO admins (name, email, mobile_phone, password_hash) VALUES (?, ?, ?, ?)', [name, email, phone, passwordHash]);
-    res.status(201).json({ id: result.insertId, name, email, role: 'Administrator' });
+    const [result] = await db.execute(
+      'INSERT INTO admins (name, email, mobile_phone, hospital_id, password_hash) VALUES (?, ?, ?, ?, ?)',
+      [name, email, phone, hospitalId, passwordHash]
+    );
+    res.status(201).json({ id: result.insertId, name, email, role: 'Administrator', hospitalId });
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'An admin already uses this email or mobile number.' });
     console.error('Admin creation error:', error.message);
@@ -898,7 +1076,17 @@ async function ensureAppointmentsTable() {
         await db.query('ALTER TABLE appointments ADD COLUMN admin_id BIGINT UNSIGNED NULL AFTER id');
         await db.query('ALTER TABLE appointments ADD KEY idx_appointments_admin (admin_id)');
       }
+      const [hospitalColumns] = await db.query("SHOW COLUMNS FROM appointments LIKE 'hospital_id'");
+      if (!hospitalColumns.length) {
+        await db.query('ALTER TABLE appointments ADD COLUMN hospital_id BIGINT UNSIGNED NULL AFTER admin_id');
+        await db.query('ALTER TABLE appointments ADD KEY idx_appointments_hospital (hospital_id)');
+      }
+      const [appointmentTypeColumns] = await db.query("SHOW COLUMNS FROM appointments LIKE 'appointment_type'");
+      if (!appointmentTypeColumns.length) await db.query("ALTER TABLE appointments ADD COLUMN appointment_type ENUM('appointment','emergency') NOT NULL DEFAULT 'appointment' AFTER department");
+      const [appointmentFeeColumns] = await db.query("SHOW COLUMNS FROM appointments LIKE 'consultation_fee'");
+      if (!appointmentFeeColumns.length) await db.query('ALTER TABLE appointments ADD COLUMN consultation_fee DECIMAL(10,2) UNSIGNED NOT NULL DEFAULT 0 AFTER appointment_type');
       await db.query('UPDATE appointments SET admin_id = 1 WHERE admin_id IS NULL');
+      await db.query('UPDATE appointments SET hospital_id = 1 WHERE hospital_id IS NULL');
 
       await db.query(`
         CREATE TABLE IF NOT EXISTS appointment_sms_notifications (
@@ -1024,6 +1212,56 @@ function startAppointmentSmsWorker() {
   processDueAppointmentSms();
 }
 
+async function seedHospitalDefaults(connection, hospitalId) {
+  const [[departmentStats]] = await connection.query(
+    'SELECT COUNT(*) AS total FROM departments WHERE hospital_id = ?',
+    [hospitalId]
+  );
+  if (Number(departmentStats.total) === 0) {
+    for (const department of defaultDepartments) {
+      await connection.execute(`
+        INSERT INTO departments (hospital_id, name, description, icon, color, doctor_count, patient_count, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `, [hospitalId, ...department]);
+    }
+  }
+
+  const [[doctorStats]] = await connection.query(
+    'SELECT COUNT(*) AS total FROM doctors WHERE hospital_id = ?',
+    [hospitalId]
+  );
+  if (Number(doctorStats.total) === 0) {
+    const [departmentRows] = await connection.query(
+      'SELECT id, name FROM departments WHERE hospital_id = ?',
+      [hospitalId]
+    );
+    const departmentIds = new Map(departmentRows.map((department) => [department.name, department.id]));
+    for (const [name, department, initials, color, patients, status, experience] of defaultDoctors) {
+      const departmentId = departmentIds.get(department);
+      if (!departmentId) continue;
+      await connection.execute(`
+        INSERT INTO doctors (hospital_id, name, department_id, initials, color, patient_count, status, experience)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `, [hospitalId, name, departmentId, initials, color, patients, status, experience]);
+    }
+  }
+
+  const [[emergencyStats]] = await connection.query(
+    "SELECT COUNT(*) AS total FROM doctors WHERE hospital_id = ? AND service_type = 'emergency'",
+    [hospitalId]
+  );
+  if (Number(emergencyStats.total) === 0) {
+    await connection.execute(
+      'UPDATE doctors SET consultation_fee = CASE WHEN consultation_fee = 0 THEN 300 ELSE consultation_fee END WHERE hospital_id = ?',
+      [hospitalId]
+    );
+    await connection.execute(
+      "UPDATE doctors SET service_type = 'emergency', consultation_fee = CASE WHEN consultation_fee IN (0, 300) THEN 500 ELSE consultation_fee END WHERE id = (SELECT id FROM (SELECT id FROM doctors WHERE hospital_id = ? AND status = 'Available' ORDER BY id ASC LIMIT 1) emergency_doctor)",
+      [hospitalId]
+    );
+  }
+}
+
 async function ensureDashboardTables() {
   await ensureDatabaseExists();
   if (!dashboardTablesReady) {
@@ -1031,6 +1269,7 @@ async function ensureDashboardTables() {
       await db.query(`
         CREATE TABLE IF NOT EXISTS departments (
           id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          hospital_id BIGINT UNSIGNED NULL,
           name VARCHAR(100) NOT NULL,
           description VARCHAR(255) NOT NULL,
           icon VARCHAR(32) NOT NULL DEFAULT '＋',
@@ -1045,6 +1284,7 @@ async function ensureDashboardTables() {
       await db.query(`
         CREATE TABLE IF NOT EXISTS doctors (
           id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          hospital_id BIGINT UNSIGNED NULL,
           name VARCHAR(150) NOT NULL,
           department_id INT UNSIGNED NOT NULL,
           initials VARCHAR(10) NOT NULL,
@@ -1058,10 +1298,29 @@ async function ensureDashboardTables() {
             ON UPDATE CASCADE ON DELETE RESTRICT
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
+      const [departmentColumns] = await db.query("SHOW COLUMNS FROM departments LIKE 'hospital_id'");
+      if (!departmentColumns.length) await db.query('ALTER TABLE departments ADD COLUMN hospital_id BIGINT UNSIGNED NULL AFTER id');
+      await db.query('UPDATE departments SET hospital_id = 1 WHERE hospital_id IS NULL');
+      const [doctorColumns] = await db.query("SHOW COLUMNS FROM doctors LIKE 'hospital_id'");
+      if (!doctorColumns.length) await db.query('ALTER TABLE doctors ADD COLUMN hospital_id BIGINT UNSIGNED NULL AFTER id');
+      await db.query('UPDATE doctors SET hospital_id = 1 WHERE hospital_id IS NULL');
+      const [doctorTypeColumns] = await db.query("SHOW COLUMNS FROM doctors LIKE 'service_type'");
+      if (!doctorTypeColumns.length) await db.query("ALTER TABLE doctors ADD COLUMN service_type ENUM('appointment','emergency') NOT NULL DEFAULT 'appointment' AFTER experience");
+      const [consultationFeeColumns] = await db.query("SHOW COLUMNS FROM doctors LIKE 'consultation_fee'");
+      if (!consultationFeeColumns.length) await db.query('ALTER TABLE doctors ADD COLUMN consultation_fee DECIMAL(10,2) UNSIGNED NOT NULL DEFAULT 0 AFTER service_type');
+      const [departmentIndexes] = await db.query("SHOW INDEX FROM departments WHERE Key_name = 'unique_department_name'");
+      if (departmentIndexes.length) await db.query('ALTER TABLE departments DROP INDEX unique_department_name');
+      const [departmentHospitalIndexes] = await db.query("SHOW INDEX FROM departments WHERE Key_name = 'unique_department_hospital_name'");
+      if (!departmentHospitalIndexes.length) await db.query('ALTER TABLE departments ADD UNIQUE KEY unique_department_hospital_name (hospital_id, name)');
+      const [doctorIndexes] = await db.query("SHOW INDEX FROM doctors WHERE Key_name = 'unique_doctor_name'");
+      if (doctorIndexes.length) await db.query('ALTER TABLE doctors DROP INDEX unique_doctor_name');
+      const [doctorHospitalIndexes] = await db.query("SHOW INDEX FROM doctors WHERE Key_name = 'unique_doctor_hospital_name'");
+      if (!doctorHospitalIndexes.length) await db.query('ALTER TABLE doctors ADD UNIQUE KEY unique_doctor_hospital_name (hospital_id, name)');
       await db.query(`
         CREATE TABLE IF NOT EXISTS invoices (
           id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
           admin_id BIGINT UNSIGNED NULL,
+          hospital_id BIGINT UNSIGNED NULL,
           invoice_number VARCHAR(32) NOT NULL,
           patient_name VARCHAR(150) NOT NULL,
           service VARCHAR(180) NOT NULL,
@@ -1080,41 +1339,28 @@ async function ensureDashboardTables() {
         await db.query('ALTER TABLE invoices ADD COLUMN admin_id BIGINT UNSIGNED NULL AFTER id');
         await db.query('ALTER TABLE invoices ADD KEY idx_invoices_admin (admin_id)');
       }
+      const [invHospitalColumns] = await db.query("SHOW COLUMNS FROM invoices LIKE 'hospital_id'");
+      if (!invHospitalColumns.length) {
+        await db.query('ALTER TABLE invoices ADD COLUMN hospital_id BIGINT UNSIGNED NULL AFTER admin_id');
+        await db.query('ALTER TABLE invoices ADD KEY idx_invoices_hospital (hospital_id)');
+      }
       await db.query('UPDATE invoices SET admin_id = 1 WHERE admin_id IS NULL');
+      await db.query('UPDATE invoices SET hospital_id = 1 WHERE hospital_id IS NULL');
 
       const connection = await db.getConnection();
       try {
         await connection.beginTransaction();
-        const [[departmentStats]] = await connection.query('SELECT COUNT(*) AS total FROM departments');
-        if (Number(departmentStats.total) === 0) {
-          for (const department of defaultDepartments) {
-            await connection.execute(`
-              INSERT INTO departments (name, description, icon, color, doctor_count, patient_count, sort_order)
-              VALUES (?, ?, ?, ?, ?, ?, ?)
-            `, department);
-          }
-        }
-
-        const [[doctorStats]] = await connection.query('SELECT COUNT(*) AS total FROM doctors');
-        if (Number(doctorStats.total) === 0) {
-          const [departmentRows] = await connection.query('SELECT id, name FROM departments');
-          const departmentIds = new Map(departmentRows.map((department) => [department.name, department.id]));
-          for (const [name, department, initials, color, patients, status, experience] of defaultDoctors) {
-            const departmentId = departmentIds.get(department);
-            if (!departmentId) continue;
-            await connection.execute(`
-              INSERT INTO doctors (name, department_id, initials, color, patient_count, status, experience)
-              VALUES (?, ?, ?, ?, ?, ?, ?)
-            `, [name, departmentId, initials, color, patients, status, experience]);
-          }
+        const [hospitals] = await connection.query('SELECT id FROM hospitals WHERE active = 1');
+        for (const hospital of hospitals) {
+          await seedHospitalDefaults(connection, hospital.id);
         }
 
         const [[invoiceStats]] = await connection.query('SELECT COUNT(*) AS total FROM invoices');
         if (Number(invoiceStats.total) === 0) {
           for (const invoice of defaultInvoices) {
             await connection.execute(`
-              INSERT INTO invoices (admin_id, invoice_number, patient_name, service, amount, status)
-              VALUES (1, ?, ?, ?, ?, ?)
+              INSERT INTO invoices (admin_id, hospital_id, invoice_number, patient_name, service, amount, status)
+              VALUES (1, 1, ?, ?, ?, ?, ?)
             `, invoice);
           }
         }
@@ -1161,7 +1407,12 @@ async function ensurePatientsTable() {
         await db.query('ALTER TABLE patients ADD COLUMN admin_id BIGINT UNSIGNED NULL AFTER id');
         await db.query('ALTER TABLE patients ADD KEY idx_patients_admin (admin_id)');
       }
+      if (!existingColumns.has('hospital_id')) {
+        await db.query('ALTER TABLE patients ADD COLUMN hospital_id BIGINT UNSIGNED NULL AFTER admin_id');
+        await db.query('ALTER TABLE patients ADD KEY idx_patients_hospital (hospital_id)');
+      }
       await db.query('UPDATE patients SET admin_id = 1 WHERE admin_id IS NULL');
+      await db.query('UPDATE patients SET hospital_id = 1 WHERE hospital_id IS NULL');
       const migrations = [
         ['condition_details', 'TEXT NULL'],
         ['assigned_doctor_id', 'INT UNSIGNED NULL'],
@@ -1190,6 +1441,16 @@ function validDate(value) {
 
 function validTime(value) {
   return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+function localNowDateTime() {
+  const now = new Date();
+  const offset = now.getTimezoneOffset() * 60000;
+  const local = new Date(now.getTime() - offset);
+  return {
+    date: local.toISOString().slice(0, 10),
+    time: local.toISOString().slice(11, 16)
+  };
 }
 
 // Check backend
@@ -1223,8 +1484,9 @@ const [rows] = await db.query(`
   SELECT id, name, description, icon, color, doctor_count AS doctors,
   patient_count AS patients
   FROM departments
+  WHERE hospital_id = ?
   ORDER BY sort_order, name
-`);
+`, [req.admin.hospital_id || 1]);
 res.json(rows);
 } catch (error) {
 console.error('Departments error:', error.message);
@@ -1238,11 +1500,13 @@ try {
 await ensureDashboardTables();
 const [rows] = await db.query(`
   SELECT doctors.id, doctors.name, departments.name AS department, doctors.initials,
-  doctors.color, doctors.patient_count AS patients, doctors.status, doctors.experience
+  doctors.color, doctors.patient_count AS patients, doctors.status, doctors.experience,
+  doctors.service_type AS serviceType, doctors.consultation_fee AS consultationFee
   FROM doctors
   INNER JOIN departments ON departments.id = doctors.department_id
+  WHERE doctors.hospital_id = ? AND departments.hospital_id = ?
   ORDER BY doctors.patient_count DESC, doctors.name
-`);
+`, [req.admin.hospital_id || 1, req.admin.hospital_id || 1]);
 res.json(rows);
 } catch (error) {
 console.error('Doctors error:', error.message);
@@ -1260,9 +1524,9 @@ const [rows] = await db.execute(`
   SELECT invoice_number AS id, patient_name AS patient, service, amount, status,
   DATE_FORMAT(created_at, '%Y-%m') AS month
   FROM invoices
-  WHERE admin_id = ?
+  WHERE hospital_id = ?
   ORDER BY created_at DESC, id DESC
-`, [adminId]);
+`, [req.admin.hospital_id || 1]);
 res.json(rows);
 } catch (error) {
 console.error('Invoices error:', error.message);
@@ -1290,13 +1554,13 @@ try {
 await ensureDashboardTables();
 const [[order]] = await db.query('SELECT COALESCE(MAX(sort_order), 0) + 1 AS nextOrder FROM departments');
 await db.execute(`
-  INSERT INTO departments (name, description, icon, color, doctor_count, patient_count, sort_order)
-  VALUES (?, ?, ?, ?, ?, ?, ?)
-`, [name, description, icon, color, doctorCount, patientCount, order.nextOrder]);
+  INSERT INTO departments (hospital_id, name, description, icon, color, doctor_count, patient_count, sort_order)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`, [req.admin.hospital_id || 1, name, description, icon, color, doctorCount, patientCount, order.nextOrder]);
 const [rows] = await db.execute(`
   SELECT id, name, description, icon, color, doctor_count AS doctors, patient_count AS patients
-  FROM departments WHERE name = ?
-`, [name]);
+  FROM departments WHERE name = ? AND hospital_id = ?
+`, [name, req.admin.hospital_id || 1]);
 res.status(201).json(rows[0]);
 } catch (error) {
 console.error('Department save error:', error.message);
@@ -1325,16 +1589,17 @@ return res.status(400).json({ message: 'Valid department name, description, colo
 
 try {
 await ensureDashboardTables();
-const [existing] = await db.execute('SELECT id FROM departments WHERE id = ? LIMIT 1', [id]);
+const hospitalId = req.admin.hospital_id || 1;
+const [existing] = await db.execute('SELECT id FROM departments WHERE id = ? AND hospital_id = ? LIMIT 1', [id, hospitalId]);
 if (!existing.length) return res.status(404).json({ message: 'Department nahi mila.' });
 await db.execute(`
   UPDATE departments SET name = ?, description = ?, icon = ?, color = ?, doctor_count = ?, patient_count = ?
-  WHERE id = ?
-`, [name, description, icon, color, doctorCount, patientCount, id]);
+  WHERE id = ? AND hospital_id = ?
+`, [name, description, icon, color, doctorCount, patientCount, id, hospitalId]);
 const [rows] = await db.execute(`
   SELECT id, name, description, icon, color, doctor_count AS doctors, patient_count AS patients
-  FROM departments WHERE id = ?
-`, [id]);
+  FROM departments WHERE id = ? AND hospital_id = ?
+`, [id, hospitalId]);
 res.json(rows[0]);
 } catch (error) {
 console.error('Department update error:', error.message);
@@ -1354,29 +1619,36 @@ const color = typeof body.color === 'string' ? body.color : 'mint';
 const patients = body.patients === '' || body.patients === undefined ? 0 : Number(body.patients);
 const status = typeof body.status === 'string' ? body.status : 'Available';
 const experience = typeof body.experience === 'string' ? body.experience.trim() : '';
+const serviceType = body.serviceType === 'emergency' ? 'emergency' : 'appointment';
+const consultationFee = body.consultationFee === '' || body.consultationFee === undefined ? 0 : Number(body.consultationFee);
 const allowedColors = ['mint', 'blue', 'peach', 'lavender', 'rose'];
 
 if (!name || name.length > 150 || !department || department.length > 100 || !initials ||
   !allowedColors.includes(color) || !Number.isInteger(patients) || patients < 0 ||
-  !['Available', 'In consultation'].includes(status) || experience.length > 50) {
+  !['Available', 'In consultation'].includes(status) || experience.length > 50 ||
+  !Number.isFinite(consultationFee) || consultationFee < 0) {
 return res.status(400).json({ message: 'Valid doctor details required hain.' });
 }
 
 try {
 await ensureDashboardTables();
-const [departmentRows] = await db.execute('SELECT id FROM departments WHERE name = ? LIMIT 1', [department]);
+const [departmentRows] = await db.execute(
+  'SELECT id FROM departments WHERE name = ? AND hospital_id = ? LIMIT 1',
+  [department, req.admin.hospital_id || 1]
+);
 if (!departmentRows.length) return res.status(400).json({ message: 'Pehle valid department select karein.' });
 await db.execute(`
-  INSERT INTO doctors (name, department_id, initials, color, patient_count, status, experience)
-  VALUES (?, ?, ?, ?, ?, ?, ?)
-`, [name, departmentRows[0].id, initials, color, patients, status, experience]);
+  INSERT INTO doctors (hospital_id, name, department_id, initials, color, patient_count, status, experience, service_type, consultation_fee)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`, [req.admin.hospital_id || 1, name, departmentRows[0].id, initials, color, patients, status, experience, serviceType, consultationFee]);
 await db.execute('UPDATE departments SET doctor_count = doctor_count + 1 WHERE id = ?', [departmentRows[0].id]);
 const [rows] = await db.execute(`
   SELECT doctors.id, doctors.name, departments.name AS department, doctors.initials,
-  doctors.color, doctors.patient_count AS patients, doctors.status, doctors.experience
+  doctors.color, doctors.patient_count AS patients, doctors.status, doctors.experience,
+  doctors.service_type AS serviceType, doctors.consultation_fee AS consultationFee
   FROM doctors INNER JOIN departments ON departments.id = doctors.department_id
-  WHERE doctors.name = ?
-`, [name]);
+  WHERE doctors.name = ? AND doctors.hospital_id = ?
+`, [name, req.admin.hospital_id || 1]);
 res.status(201).json(rows[0]);
 } catch (error) {
 console.error('Doctor save error:', error.message);
@@ -1397,12 +1669,15 @@ const color = typeof body.color === 'string' ? body.color : 'mint';
 const patients = body.patients === '' || body.patients === undefined ? 0 : Number(body.patients);
 const status = typeof body.status === 'string' ? body.status : 'Available';
 const experience = typeof body.experience === 'string' ? body.experience.trim() : '';
+const serviceType = body.serviceType === 'emergency' ? 'emergency' : 'appointment';
+const consultationFee = body.consultationFee === '' || body.consultationFee === undefined ? 0 : Number(body.consultationFee);
 const allowedColors = ['mint', 'blue', 'peach', 'lavender', 'rose'];
 
 if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ message: 'Valid doctor ID required hai.' });
 if (!name || name.length > 150 || !department || department.length > 100 || !initials ||
   !allowedColors.includes(color) || !Number.isInteger(patients) || patients < 0 ||
-  !['Available', 'In consultation'].includes(status) || experience.length > 50) {
+  !['Available', 'In consultation'].includes(status) || experience.length > 50 ||
+  !Number.isFinite(consultationFee) || consultationFee < 0) {
 return res.status(400).json({ message: 'Valid doctor details required hain.' });
 }
 
@@ -1411,12 +1686,18 @@ try {
 await ensureDashboardTables();
 connection = await db.getConnection();
 await connection.beginTransaction();
-const [doctorRows] = await connection.execute('SELECT id, department_id FROM doctors WHERE id = ? FOR UPDATE', [id]);
+const [doctorRows] = await connection.execute(
+  'SELECT id, department_id FROM doctors WHERE id = ? AND hospital_id = ? FOR UPDATE',
+  [id, req.admin.hospital_id || 1]
+);
 if (!doctorRows.length) {
   await connection.rollback();
   return res.status(404).json({ message: 'Doctor nahi mila.' });
 }
-const [departmentRows] = await connection.execute('SELECT id FROM departments WHERE name = ? LIMIT 1', [department]);
+const [departmentRows] = await connection.execute(
+  'SELECT id FROM departments WHERE name = ? AND hospital_id = ? LIMIT 1',
+  [department, req.admin.hospital_id || 1]
+);
 if (!departmentRows.length) {
   await connection.rollback();
   return res.status(400).json({ message: 'Pehle valid department select karein.' });
@@ -1424,16 +1705,17 @@ if (!departmentRows.length) {
 const previousDepartmentId = Number(doctorRows[0].department_id);
 const nextDepartmentId = Number(departmentRows[0].id);
 await connection.execute(`
-  UPDATE doctors SET name = ?, department_id = ?, initials = ?, color = ?, patient_count = ?, status = ?, experience = ?
-  WHERE id = ?
-`, [name, nextDepartmentId, initials, color, patients, status, experience, id]);
+  UPDATE doctors SET name = ?, department_id = ?, initials = ?, color = ?, patient_count = ?, status = ?, experience = ?, service_type = ?, consultation_fee = ?
+  WHERE id = ? AND hospital_id = ?
+`, [name, nextDepartmentId, initials, color, patients, status, experience, serviceType, consultationFee, id, req.admin.hospital_id || 1]);
 if (previousDepartmentId !== nextDepartmentId) {
   await connection.execute('UPDATE departments SET doctor_count = GREATEST(doctor_count - 1, 0) WHERE id = ?', [previousDepartmentId]);
   await connection.execute('UPDATE departments SET doctor_count = doctor_count + 1 WHERE id = ?', [nextDepartmentId]);
 }
 const [updatedRows] = await connection.execute(`
   SELECT doctors.id, doctors.name, departments.name AS department, doctors.initials,
-  doctors.color, doctors.patient_count AS patients, doctors.status, doctors.experience
+  doctors.color, doctors.patient_count AS patients, doctors.status, doctors.experience,
+  doctors.service_type AS serviceType, doctors.consultation_fee AS consultationFee
   FROM doctors INNER JOIN departments ON departments.id = doctors.department_id
   WHERE doctors.id = ?
 `, [id]);
@@ -1469,9 +1751,9 @@ if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to con
 const adminId = req.admin.id;
 const invoiceNumber = `INV-${Date.now().toString(36).toUpperCase()}-${randomBytes(2).toString('hex').toUpperCase()}`;
 await db.execute(`
-  INSERT INTO invoices (admin_id, invoice_number, patient_name, service, amount, status)
-  VALUES (?, ?, ?, ?, ?, ?)
-`, [adminId, invoiceNumber, patient, service, amount, status]);
+  INSERT INTO invoices (admin_id, hospital_id, invoice_number, patient_name, service, amount, status)
+  VALUES (?, ?, ?, ?, ?, ?, ?)
+`, [adminId, req.admin.hospital_id || 1, invoiceNumber, patient, service, amount, status]);
 const [rows] = await db.execute(`
   SELECT invoice_number AS id, patient_name AS patient, service, amount, status,
   DATE_FORMAT(created_at, '%Y-%m') AS month
@@ -1503,18 +1785,18 @@ return res.status(400).json({ message: 'Valid patient, service, amount aur statu
 try {
 await ensureDashboardTables();
 if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to continue.' });
-const adminId = req.admin.id;
-const [existing] = await db.execute('SELECT id FROM invoices WHERE invoice_number = ? AND admin_id = ? LIMIT 1', [invoiceNumber, adminId]);
+const hospitalId = req.admin.hospital_id || 1;
+const [existing] = await db.execute('SELECT id FROM invoices WHERE invoice_number = ? AND hospital_id = ? LIMIT 1', [invoiceNumber, hospitalId]);
 if (!existing.length) return res.status(404).json({ message: 'Invoice nahi mila ya aapko ise access karne ki permission nahi hai.' });
 await db.execute(`
   UPDATE invoices SET patient_name = ?, service = ?, amount = ?, status = ?
-  WHERE invoice_number = ? AND admin_id = ?
-`, [patient, service, amount, status, invoiceNumber, adminId]);
+  WHERE invoice_number = ? AND hospital_id = ?
+`, [patient, service, amount, status, invoiceNumber, hospitalId]);
 const [rows] = await db.execute(`
   SELECT invoice_number AS id, patient_name AS patient, service, amount, status,
   DATE_FORMAT(created_at, '%Y-%m') AS month
-  FROM invoices WHERE invoice_number = ? AND admin_id = ?
-`, [invoiceNumber, adminId]);
+  FROM invoices WHERE invoice_number = ? AND hospital_id = ?
+`, [invoiceNumber, hospitalId]);
 res.json(rows[0]);
 } catch (error) {
 console.error('Invoice update error:', error.message);
@@ -1540,9 +1822,9 @@ DATE_FORMAT(patients.created_at, '%Y-%m-%d') AS registeredAt
 FROM patients
 LEFT JOIN doctors ON doctors.id = patients.assigned_doctor_id
 LEFT JOIN departments ON departments.id = doctors.department_id
-WHERE patients.admin_id = ?
+WHERE patients.hospital_id = ?
 ORDER BY patients.id DESC
-`, [adminId]);
+`, [req.admin.hospital_id || 1]);
 res.json(rows);
 } catch (error) {
 console.error('Patients error:', error.message);
@@ -1578,14 +1860,17 @@ await ensureDashboardTables();
 await ensurePatientsTable();
 if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to continue.' });
 if (assignedDoctorId !== null) {
-  const [doctorRows] = await db.execute('SELECT id FROM doctors WHERE id = ? LIMIT 1', [assignedDoctorId]);
+  const [doctorRows] = await db.execute(
+    'SELECT id FROM doctors WHERE id = ? AND hospital_id = ? LIMIT 1',
+    [assignedDoctorId, req.admin.hospital_id || 1]
+  );
   if (!doctorRows.length) return res.status(400).json({ message: 'Selected doctor nahi mila. Doctor list refresh karke try karein.' });
 }
 const adminId = req.admin.id;
 const [result] = await db.execute(
-  `INSERT INTO patients (admin_id, name, age, gender, phone, condition_details, assigned_doctor_id, patient_message, doctor_instructions)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  [adminId, name, age, gender, phone || null, conditionDetails || null, assignedDoctorId, patientMessage || null, doctorInstructions || null]
+  `INSERT INTO patients (admin_id, hospital_id, name, age, gender, phone, condition_details, assigned_doctor_id, patient_message, doctor_instructions)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  [adminId, req.admin.hospital_id || 1, name, age, gender, phone || null, conditionDetails || null, assignedDoctorId, patientMessage || null, doctorInstructions || null]
 );
 const [rows] = await db.execute(`
   SELECT patients.id, patients.admin_id AS adminId, patients.name, patients.age, patients.gender, patients.phone,
@@ -1633,17 +1918,17 @@ try {
 await ensureDashboardTables();
 await ensurePatientsTable();
 if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to continue.' });
-const adminId = req.admin.id;
-const [existing] = await db.execute('SELECT id FROM patients WHERE id = ? AND admin_id = ? LIMIT 1', [id, adminId]);
+const hospitalId = req.admin.hospital_id || 1;
+const [existing] = await db.execute('SELECT id FROM patients WHERE id = ? AND hospital_id = ? LIMIT 1', [id, hospitalId]);
 if (!existing.length) return res.status(403).json({ message: 'Patient nahi mila ya aapko ise access karne ki permission nahi hai.' });
 if (assignedDoctorId !== null) {
-  const [doctorRows] = await db.execute('SELECT id FROM doctors WHERE id = ? LIMIT 1', [assignedDoctorId]);
+  const [doctorRows] = await db.execute('SELECT id FROM doctors WHERE id = ? AND hospital_id = ? LIMIT 1', [assignedDoctorId, hospitalId]);
   if (!doctorRows.length) return res.status(400).json({ message: 'Selected doctor nahi mila. Doctor list refresh karke try karein.' });
 }
 await db.execute(`
   UPDATE patients SET name = ?, age = ?, gender = ?, phone = ?, condition_details = ?,
-  assigned_doctor_id = ?, patient_message = ?, doctor_instructions = ? WHERE id = ? AND admin_id = ?
-`, [name, age, gender, phone || null, conditionDetails || null, assignedDoctorId, patientMessage || null, doctorInstructions || null, id, adminId]);
+  assigned_doctor_id = ?, patient_message = ?, doctor_instructions = ? WHERE id = ? AND hospital_id = ?
+`, [name, age, gender, phone || null, conditionDetails || null, assignedDoctorId, patientMessage || null, doctorInstructions || null, id, hospitalId]);
 const [rows] = await db.execute(`
   SELECT patients.id, patients.admin_id AS adminId, patients.name, patients.age, patients.gender, patients.phone,
   patients.condition_details AS conditionDetails,
@@ -1673,11 +1958,12 @@ const adminId = req.admin.id;
 const [rows] = await db.execute(`
 SELECT appointment_code AS id, patient_name AS patient, doctor_name AS doctor,
 department, DATE_FORMAT(appointment_date, '%Y-%m-%d') AS date,
-TIME_FORMAT(appointment_time, '%H:%i') AS time, status
+TIME_FORMAT(appointment_time, '%H:%i') AS time, status,
+appointment_type AS appointmentType, consultation_fee AS consultationFee
 FROM appointments
-WHERE admin_id = ?
+WHERE hospital_id = ?
 ORDER BY appointment_date DESC, appointment_time ASC, id DESC
-`, [adminId]);
+`, [req.admin.hospital_id || 1]);
 res.json(rows);
 } catch (error) {
 console.error('Appointments fetch error:', error.message);
@@ -1695,8 +1981,10 @@ const doctor = typeof body.doctor === 'string' ? body.doctor.trim() : '';
 const department = typeof body.department === 'string' ? body.department.trim() : '';
 const date = body.date;
 const time = body.time;
+const appointmentType = body.appointmentType === 'emergency' ? 'emergency' : 'appointment';
 
-if (!patient || patient.length > 150 || !doctor || doctor.length > 150 || !department || department.length > 100 || !validDate(date) || !validTime(time)) {
+if (!patient || patient.length > 150 || !doctor || doctor.length > 150 || !department || department.length > 100 ||
+  (appointmentType === 'appointment' && (!validDate(date) || !validTime(time)))) {
 return res.status(400).json({ message: 'Patient, department, doctor, valid date aur time required hain.' });
 }
 if ((patientPhone && !validMobilePhone(patientPhone)) || (smsConsent && !patientPhone)) {
@@ -1706,15 +1994,23 @@ return res.status(400).json({ message: 'SMS ke liye patient ka mobile +country c
 try {
 await ensureDashboardTables();
 const [doctorRows] = await db.execute(`
-  SELECT doctors.id
+  SELECT doctors.id, doctors.service_type, doctors.consultation_fee
   FROM doctors
   INNER JOIN departments ON departments.id = doctors.department_id
-  WHERE doctors.name = ? AND departments.name = ?
+  WHERE doctors.name = ? AND departments.name = ? AND doctors.hospital_id = ? AND departments.hospital_id = ?
   LIMIT 1
-`, [doctor, department]);
+`, [doctor, department, req.admin.hospital_id || 1, req.admin.hospital_id || 1]);
 if (!doctorRows.length) {
   return res.status(400).json({ message: 'Selected doctor department se match nahi karta.' });
 }
+if (doctorRows[0].service_type !== appointmentType) {
+  return res.status(400).json({ message: appointmentType === 'emergency'
+    ? 'Selected doctor emergency service ke liye available nahi hai.'
+    : 'Selected doctor scheduled appointment ke liye available nahi hai.' });
+}
+const now = localNowDateTime();
+const bookingDate = appointmentType === 'emergency' ? now.date : date;
+const bookingTime = appointmentType === 'emergency' ? now.time : time;
 await ensureAppointmentsTable();
 if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to continue.' });
 const appointmentCode = `APT-${Date.now().toString(36).toUpperCase()}-${randomBytes(3).toString('hex').toUpperCase()}`;
@@ -1728,13 +2024,14 @@ try {
   await connection.beginTransaction();
   const [appointmentResult] = await connection.execute(`
     INSERT INTO appointments (
-      admin_id, appointment_code, patient_name, patient_phone, sms_consent,
-      doctor_name, department, appointment_date, appointment_time
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `, [adminId, appointmentCode, patient, smsConsent ? patientPhone : null, smsConsent ? 1 : 0, doctor, department, date, `${time}:00`]);
+      admin_id, hospital_id, appointment_code, patient_name, patient_phone, sms_consent,
+      doctor_name, department, appointment_type, consultation_fee, appointment_date, appointment_time
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `, [adminId, req.admin.hospital_id || 1, appointmentCode, patient, smsConsent ? patientPhone : null, smsConsent ? 1 : 0,
+      doctor, department, appointmentType, doctorRows[0].consultation_fee, bookingDate, `${bookingTime}:00`]);
 
   if (smsConsent) {
-    const confirmationBody = `CarePoint: Appointment with ${doctor} (${department}) booked for ${date} at ${time}. Reference ${appointmentCode}.`;
+    const confirmationBody = `CarePoint: Appointment with ${doctor} (${department}) booked for ${bookingDate} at ${bookingTime}. Reference ${appointmentCode}.`;
     const [confirmationResult] = await connection.execute(`
       INSERT INTO appointment_sms_notifications
         (appointment_id, notification_type, to_phone, message_body, scheduled_at, status)
@@ -1744,16 +2041,16 @@ try {
 
     const [[reminderWindow]] = await connection.execute(
       'SELECT TIMESTAMP(?, ?) > DATE_ADD(NOW(), INTERVAL 24 HOUR) AS reminderEligible',
-      [date, `${time}:00`]
+      [bookingDate, `${bookingTime}:00`]
     );
     reminderScheduled = Number(reminderWindow.reminderEligible) === 1;
     if (reminderScheduled) {
-      const reminderBody = `CarePoint reminder: Appointment with ${doctor} (${department}) is on ${date} at ${time}. Reference ${appointmentCode}.`;
+      const reminderBody = `CarePoint reminder: Appointment with ${doctor} (${department}) is on ${bookingDate} at ${bookingTime}. Reference ${appointmentCode}.`;
       await connection.execute(`
         INSERT INTO appointment_sms_notifications
           (appointment_id, notification_type, to_phone, message_body, scheduled_at, status)
         VALUES (?, 'reminder', ?, ?, DATE_SUB(TIMESTAMP(?, ?), INTERVAL 24 HOUR), ?)
-      `, [appointmentResult.insertId, patientPhone, reminderBody, date, `${time}:00`, notificationStatus]);
+      `, [appointmentResult.insertId, patientPhone, reminderBody, bookingDate, `${bookingTime}:00`, notificationStatus]);
     }
   }
   await connection.commit();
@@ -1781,9 +2078,11 @@ id: appointmentCode,
 patient,
 doctor,
 department,
-date,
-time,
+date: bookingDate,
+time: bookingTime,
 status: 'Pending',
+appointmentType,
+consultationFee: doctorRows[0].consultation_fee,
 smsNotification: { confirmation: confirmationSmsStatus, reminderScheduled, demoMode: demoSmsMode }
 });
 } catch (error) {
@@ -1804,10 +2103,11 @@ try {
 await ensureAppointmentsTable();
 if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to continue.' });
 const adminId = req.admin.id;
-const [existing] = await db.execute('SELECT id FROM appointments WHERE appointment_code = ? AND admin_id = ? LIMIT 1', [code, adminId]);
+const hospitalId = req.admin.hospital_id || 1;
+const [existing] = await db.execute('SELECT id FROM appointments WHERE appointment_code = ? AND hospital_id = ? LIMIT 1', [code, hospitalId]);
 if (!existing.length) return res.status(403).json({ message: 'Appointment nahi mila ya aapko ise update karne ki permission nahi hai.' });
 
-await db.execute('UPDATE appointments SET status = ? WHERE appointment_code = ? AND admin_id = ?', [status, code, adminId]);
+await db.execute('UPDATE appointments SET status = ? WHERE appointment_code = ? AND hospital_id = ?', [status, code, hospitalId]);
 if (status === 'Cancelled') {
   await db.execute(`
     UPDATE appointment_sms_notifications
@@ -1819,9 +2119,10 @@ if (status === 'Cancelled') {
 const [rows] = await db.execute(`
   SELECT appointment_code AS id, patient_name AS patient, doctor_name AS doctor,
   department, DATE_FORMAT(appointment_date, '%Y-%m-%d') AS date,
-  TIME_FORMAT(appointment_time, '%H:%i') AS time, status
-  FROM appointments WHERE appointment_code = ? LIMIT 1
-`, [code]);
+  TIME_FORMAT(appointment_time, '%H:%i') AS time, status,
+  appointment_type AS appointmentType, consultation_fee AS consultationFee
+  FROM appointments WHERE appointment_code = ? AND hospital_id = ? LIMIT 1
+`, [code, hospitalId]);
 if (!rows.length) return res.status(404).json({ message: 'Appointment nahi mila.' });
 res.json(rows[0]);
 } catch (error) {
