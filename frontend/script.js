@@ -108,6 +108,26 @@ const authHospitalField = document.getElementById('authHospitalField');
 const authHospitalMetaRow = document.getElementById('authHospitalMetaRow');
 const authCardStage = document.getElementById('authCardStage');
 const portalStaffLoginBtn = document.getElementById('portalStaffLoginBtn');
+const portalPatientAuthBtn = document.getElementById('portalPatientAuthBtn');
+const patientAuthStage = document.getElementById('patientAuthStage');
+const patientAuthForm = document.getElementById('patientAuthForm');
+const patientAuthTitle = document.getElementById('patientAuthTitle');
+const patientAuthIntro = document.getElementById('patientAuthIntro');
+const patientAuthMessage = document.getElementById('patientAuthMessage');
+const patientAuthNameField = document.getElementById('patientAuthNameField');
+const patientAuthEmailField = document.getElementById('patientAuthEmailField');
+const patientAuthIdentifierLabel = document.getElementById('patientAuthIdentifierLabel');
+const patientAuthSubmit = document.getElementById('patientAuthSubmit');
+const patientAuthModeToggle = document.getElementById('patientAuthModeToggle');
+const patientAuthBackBtn = document.getElementById('patientAuthBackBtn');
+const patientSessionBar = document.getElementById('patientSessionBar');
+const patientBookingsSection = document.getElementById('patientBookingsSection');
+const patientBookingsList = document.getElementById('patientBookingsList');
+const patientBookingsSummary = document.getElementById('patientBookingsSummary');
+const patientLogoutBtn = document.getElementById('patientLogoutBtn');
+const publicBookingPatientLoginBtn = document.getElementById('publicBookingPatientLoginBtn');
+let patientProfile = null;
+let patientAuthMode = 'login';
 const authEmailField = document.getElementById('authEmailField');
 const authPhoneField = document.getElementById('authPhoneField');
 const authPasswordField = document.getElementById('authPasswordField');
@@ -232,7 +252,7 @@ function dashboardView() {
       : todaySchedule.length
         ? todaySchedule.map((item) => `<div class="schedule-item"><span class="schedule-time">${formatTime(item.time)}</span><span class="schedule-line"></span><span class="schedule-detail"><strong>${safe(item.patient)}</strong><small>${safe(item.doctor)} · ${safe(item.department)}</small></span></div>`).join('')
         : '<p class="empty-state">No appointments scheduled for today.</p>';
-  return `<div class="welcome-row"><div><h2>Front Desk Overview</h2><p>Active facility: <strong>${safe(hospitalLabel)}</strong> · ${formatDate(todayISO)}</p></div><button class="button button-primary" data-action="new-appointment"><span>+</span> New appointment</button></div>
+  return `<div class="welcome-row"><div><h2>Welcome, Admin</h2><p>Here’s what’s happening at <strong>${safe(hospitalLabel)}</strong> today · ${formatDate(todayISO)}</p></div><button class="button button-primary" data-action="new-appointment"><span>+</span> New appointment</button></div>
     <div class="stat-grid">
       <article class="stat-card"><div class="stat-top">Total patients <span class="stat-icon teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span></div><div class="stat-value">${patientsLoading ? '—' : patientsError ? 'Unavailable' : patients.length.toLocaleString('en-IN')}</div><div class="stat-note">${patientsError ? safe(patientsError) : 'Registered records'}</div></article>
       <article class="stat-card"><div class="stat-top">Appointments today <span class="stat-icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span></div><div class="stat-value">${todayAppointments}</div><div class="stat-note">${confirmed} confirmed total</div></article>
@@ -439,7 +459,7 @@ function render() {
     if (!adminAccountsLoaded) loadAdmins();
   }
   const welcomeHeading = pageContent.querySelector('.welcome-row h2');
-  if (welcomeHeading) welcomeHeading.textContent = `Front Desk — ${adminProfile?.name || 'Admin'}`;
+  if (welcomeHeading) welcomeHeading.textContent = `Welcome, ${adminProfile?.name || 'Admin'}`;
   const statsPages = ['patients', 'appointments', 'doctors', 'billing'];
   pageContent.querySelectorAll('.stat-card').forEach((card, index) => {
     card.dataset.page = statsPages[index];
@@ -1050,8 +1070,9 @@ function setAuthMode(mode, message = '') {
   appShell.hidden = true;
   const publicCard = document.getElementById('publicBookingCard');
   if (publicCard) publicCard.hidden = true;
+  if (patientAuthStage) patientAuthStage.hidden = true;
   if (authCardStage) authCardStage.hidden = false;
-  const adminCard = authScreen.querySelector('.auth-card');
+  const adminCard = authScreen.querySelector('#authCardStage .auth-card');
   if (adminCard) adminCard.hidden = false;
   if (portalStaffLoginBtn) {
     portalStaffLoginBtn.textContent = 'Hospital directory';
@@ -2075,11 +2096,146 @@ const publicSelectedHospitalBanner = document.getElementById('publicSelectedHosp
 let publicHospitalsCache = [];
 let publicHospitalFilter = 'all';
 
+function showPatientAuthView(mode = 'login', message = '') {
+  patientAuthMode = mode;
+  authScreen.hidden = false;
+  appShell.hidden = true;
+  if (authCardStage) authCardStage.hidden = true;
+  if (publicBookingCard) publicBookingCard.hidden = true;
+  if (patientAuthStage) patientAuthStage.hidden = false;
+  const isRegister = mode === 'register';
+  if (patientAuthTitle) patientAuthTitle.textContent = isRegister ? 'Create Patient Account' : 'Patient Sign In';
+  if (patientAuthIntro) {
+    patientAuthIntro.textContent = isRegister
+      ? 'Register once to book OPD or emergency visits faster and track all your hospital appointments.'
+      : 'Sign in with your mobile number or email to view your bookings and print proofs.';
+  }
+  if (patientAuthNameField) patientAuthNameField.hidden = !isRegister;
+  if (patientAuthEmailField) patientAuthEmailField.hidden = !isRegister;
+  if (patientAuthForm?.elements.name) patientAuthForm.elements.name.required = isRegister;
+  if (patientAuthIdentifierLabel) patientAuthIdentifierLabel.textContent = isRegister ? 'Mobile number' : 'Mobile number or email';
+  if (patientAuthForm?.elements.identifier) {
+    patientAuthForm.elements.identifier.placeholder = isRegister ? '9876543210' : '9876543210 or patient@example.com';
+  }
+  if (patientAuthSubmit) patientAuthSubmit.textContent = isRegister ? 'Create account & Sign in' : 'Sign in';
+  if (patientAuthModeToggle) {
+    patientAuthModeToggle.textContent = isRegister ? 'Already have a patient account? Sign in' : 'New patient? Create an account';
+  }
+  if (patientAuthMessage) {
+    patientAuthMessage.hidden = !message;
+    patientAuthMessage.textContent = message;
+  }
+  if (portalStaffLoginBtn) {
+    portalStaffLoginBtn.textContent = 'Hospital staff login';
+    portalStaffLoginBtn.dataset.viewMode = 'login';
+  }
+}
+
+function applyPatientSessionUI() {
+  if (portalPatientAuthBtn) {
+    if (patientProfile) {
+      portalPatientAuthBtn.textContent = `Patient: ${patientProfile.name}`;
+      portalPatientAuthBtn.className = 'button button-quiet';
+    } else {
+      portalPatientAuthBtn.textContent = 'Patient login';
+      portalPatientAuthBtn.className = 'button button-primary';
+    }
+  }
+  if (patientSessionBar) {
+    if (patientProfile) {
+      patientSessionBar.innerHTML = `<span>Signed in as <strong>${safe(patientProfile.name)}</strong> (${safe(patientProfile.phone)})</span><button type="button" class="text-button" id="inlinePatientLogout">Sign out</button>`;
+      patientSessionBar.hidden = false;
+      document.getElementById('inlinePatientLogout')?.addEventListener('click', handlePatientLogout);
+    } else {
+      patientSessionBar.hidden = true;
+      patientSessionBar.innerHTML = '';
+    }
+  }
+  if (publicBookingPatientLoginBtn) {
+    publicBookingPatientLoginBtn.hidden = Boolean(patientProfile);
+  }
+  if (patientProfile && publicBookingForm) {
+    if (!publicBookingForm.elements.patient.value) publicBookingForm.elements.patient.value = patientProfile.name || '';
+    if (!publicBookingForm.elements.patientPhone.value) publicBookingForm.elements.patientPhone.value = patientProfile.phone || '';
+  }
+  if (patientBookingsSection) {
+    patientBookingsSection.hidden = !patientProfile;
+  }
+}
+
+async function checkPatientAuthentication() {
+  try {
+    const res = await apiRequest('public/patient/status');
+    patientProfile = res.authenticated ? res.patient : null;
+  } catch {
+    patientProfile = null;
+  }
+  applyPatientSessionUI();
+  if (patientProfile) loadPatientBookings();
+}
+
+function openBookingProofWindow(details) {
+  const printWindow = window.open('', '_blank', 'width=800,height=900');
+  if (!printWindow) {
+    showToast('Allow pop-ups to print your booking proof.');
+    return;
+  }
+  const feeNum = Number(details.consultationFee || 0);
+  const feeDisplay = feeNum === 0 ? 'Free (Govt Emergency)' : `₹${feeNum.toLocaleString('en-IN')}`;
+  printWindow.document.write(`<html><head><title>Appointment Proof</title><style>body{font-family:Arial,sans-serif;padding:40px;color:#172b4d}h1{color:#0f766e}.proof{border:2px solid #0f766e;border-radius:6px;padding:24px}.row{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:10px 0}.fee{font-size:18px;font-weight:bold}@media print{button{display:none}}</style></head><body><h1>CarePoint Appointment Proof</h1><div class="proof"><div class="row"><span>Reference</span><strong>${safe(details.id)}</strong></div><div class="row"><span>Hospital</span><strong>${safe(details.hospitalName || 'Selected hospital')}</strong></div><div class="row"><span>Patient</span><strong>${safe(details.patient)}</strong></div><div class="row"><span>Service</span><strong>${safe(details.appointmentType === 'emergency' ? 'Emergency care' : 'Scheduled OPD appointment')}</strong></div><div class="row"><span>Doctor</span><strong>${safe(details.doctor)}</strong></div><div class="row"><span>Department</span><strong>${safe(details.department)}</strong></div><div class="row"><span>Date & Time</span><strong>${safe(formatDate(details.date))} · ${safe(formatTime(details.time))}</strong></div><div class="row"><span>Status</span><strong>${safe(details.status)}</strong></div><div class="row"><span>OPD / Minimum charge</span><span class="fee">${safe(feeDisplay)}</span></div></div><p>Present this proof at the hospital reception. This booking is valid only for the named hospital.</p></body></html>`);
+  printWindow.document.close();
+  printWindow.focus();
+  printWindow.print();
+}
+
+async function loadPatientBookings() {
+  if (!patientProfile || !patientBookingsList) return;
+  patientBookingsList.innerHTML = '<div class="empty-state">Loading your bookings...</div>';
+  try {
+    const items = await apiRequest('public/patient/appointments');
+    if (patientBookingsSummary) patientBookingsSummary.textContent = `${items.length} appointment(s) under ${patientProfile.name}`;
+    if (!items.length) {
+      patientBookingsList.innerHTML = '<div class="empty-state">No appointments booked yet. Use the form above to book at KGMU, BHU, or any hospital.</div>';
+      return;
+    }
+    patientBookingsList.innerHTML = `<table><thead><tr><th>Reference</th><th>Hospital</th><th>Doctor</th><th>Date &amp; Time</th><th>Fee</th><th>Status</th><th>Action</th></tr></thead><tbody>${items.map((item) => {
+      const feeNum = Number(item.consultationFee || 0);
+      const feeText = feeNum === 0 ? 'Free' : formatCurrency(feeNum);
+      return `<tr>
+        <td><strong>${safe(item.id)}</strong></td>
+        <td>${safe(item.hospitalName)}${item.appointmentType === 'emergency' ? '<span class="tag-emergency">Emergency</span>' : ''}</td>
+        <td>${safe(item.doctor)}<br><small style="color:var(--muted)">${safe(item.department)}</small></td>
+        <td>${formatDate(item.date)} · ${formatTime(item.time)}</td>
+        <td>${safe(feeText)}</td>
+        <td>${statusBadge(item.status)}</td>
+        <td><button type="button" class="text-button" data-patient-proof="${safe(item.id)}">Print proof</button>${item.status === 'Pending' ? ` <button type="button" class="text-button" data-patient-cancel="${safe(item.id)}">Cancel</button>` : ''}</td>
+      </tr>`;
+    }).join('')}</tbody></table>`;
+    patientBookingsList._items = items;
+  } catch (error) {
+    patientBookingsList.innerHTML = `<div class="empty-state">${safe(error.message)}</div>`;
+  }
+}
+
+async function handlePatientLogout() {
+  try {
+    await apiRequest('public/patient/logout', { method: 'POST' });
+  } catch {}
+  patientProfile = null;
+  if (publicBookingForm) {
+    publicBookingForm.elements.patient.value = '';
+    publicBookingForm.elements.patientPhone.value = '';
+  }
+  applyPatientSessionUI();
+  showToast('Signed out of patient account.');
+}
+
 function showPublicBookingView() {
   authScreen.hidden = false;
   appShell.hidden = true;
   if (authCardStage) authCardStage.hidden = true;
-  const adminCard = authScreen.querySelector('.auth-card');
+  if (patientAuthStage) patientAuthStage.hidden = true;
+  const adminCard = authScreen.querySelector('#authCardStage .auth-card');
   if (adminCard) adminCard.hidden = true;
   if (portalStaffLoginBtn) {
     portalStaffLoginBtn.textContent = 'Hospital staff login';
@@ -2090,6 +2246,7 @@ function showPublicBookingView() {
   dateField.min = localDateISO();
   if (!dateField.value) dateField.value = localDateISO();
   loadPublicHospitals();
+  checkPatientAuthentication();
 }
 
 function updateSelectedHospitalBanner(hospitalId) {
@@ -2255,15 +2412,14 @@ publicBookingForm.addEventListener('submit', async (event) => {
     publicBookingMessage.innerHTML = `Booking confirmed. Reference: <strong>${safe(result.id)}</strong>. Status: Pending confirmation.<br><button type="button" id="printBookingProof" class="button button-primary" style="margin-top:10px">Print booking proof</button>`;
     publicBookingMessage.hidden = false;
     document.getElementById('printBookingProof')?.addEventListener('click', () => {
-      const printWindow = window.open('', '_blank', 'width=800,height=900');
-      if (!printWindow) return;
-      printWindow.document.write(`<html><head><title>Appointment Proof</title><style>body{font-family:Arial,sans-serif;padding:40px;color:#142235}h1{color:#0f5288}.proof{border:2px solid #0f5288;border-radius:6px;padding:24px}.row{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:10px 0}.fee{font-size:20px;font-weight:bold}@media print{button{display:none}}</style></head><body><h1>CarePoint Appointment Proof</h1><div class="proof"><div class="row"><span>Reference</span><strong>${safe(result.id)}</strong></div><div class="row"><span>Hospital</span><strong>${safe(hospitalName)}</strong></div><div class="row"><span>Patient</span><strong>${safe(result.patient)}</strong></div><div class="row"><span>Service</span><strong>${safe(result.appointmentType === 'emergency' ? 'Emergency care' : 'Scheduled appointment')}</strong></div><div class="row"><span>Doctor</span><strong>${safe(result.doctor)}</strong></div><div class="row"><span>Department</span><strong>${safe(result.department)}</strong></div><div class="row"><span>Date & Time</span><strong>${safe(formatDate(result.date))} · ${safe(formatTime(result.time))}</strong></div><div class="row"><span>Status</span><strong>${safe(result.status)}</strong></div><div class="row"><span>Minimum charge</span><span class="fee">₹${Number(result.consultationFee || 0).toLocaleString('en-IN')}</span></div></div><p>Present this proof at the hospital reception. This booking is valid only for the named hospital.</p></body></html>`);
-      printWindow.document.close();
-      printWindow.focus();
-      printWindow.print();
+      openBookingProofWindow({ ...result, hospitalName: result.hospitalName || hospitalName });
     });
-    publicBookingForm.elements.patient.value = '';
-    publicBookingForm.elements.patientPhone.value = '';
+    if (patientProfile) {
+      loadPatientBookings();
+    } else {
+      publicBookingForm.elements.patient.value = '';
+      publicBookingForm.elements.patientPhone.value = '';
+    }
   } catch (error) {
     publicBookingMessage.className = 'auth-message';
     publicBookingMessage.textContent = error.message;
@@ -2272,4 +2428,83 @@ publicBookingForm.addEventListener('submit', async (event) => {
     submitButton.disabled = false;
   }
 });
+portalPatientAuthBtn?.addEventListener('click', () => {
+  if (patientProfile) {
+    showPublicBookingView();
+    patientBookingsSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else {
+    showPatientAuthView('login');
+  }
+});
+publicBookingPatientLoginBtn?.addEventListener('click', () => showPatientAuthView('login'));
+patientAuthModeToggle?.addEventListener('click', () => {
+  showPatientAuthView(patientAuthMode === 'register' ? 'login' : 'register');
+});
+patientAuthBackBtn?.addEventListener('click', () => showPublicBookingView());
+patientLogoutBtn?.addEventListener('click', handlePatientLogout);
+
+patientBookingsList?.addEventListener('click', async (event) => {
+  const proofBtn = event.target.closest('[data-patient-proof]');
+  if (proofBtn) {
+    const item = (patientBookingsList._items || []).find((entry) => entry.id === proofBtn.dataset.patientProof);
+    if (item) openBookingProofWindow(item);
+    return;
+  }
+  const cancelBtn = event.target.closest('[data-patient-cancel]');
+  if (cancelBtn) {
+    const code = cancelBtn.dataset.patientCancel;
+    if (!window.confirm(`Cancel appointment ${code}?`)) return;
+    cancelBtn.disabled = true;
+    try {
+      await apiRequest(`public/patient/appointments/${encodeURIComponent(code)}/cancel`, { method: 'PATCH' });
+      showToast('Appointment cancelled.');
+      loadPatientBookings();
+    } catch (error) {
+      showToast(error.message);
+      cancelBtn.disabled = false;
+    }
+  }
+});
+
+patientAuthForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const submitBtn = patientAuthForm.querySelector('button[type="submit"]');
+  submitBtn.disabled = true;
+  if (patientAuthMessage) patientAuthMessage.hidden = true;
+  const data = new FormData(patientAuthForm);
+  try {
+    let result;
+    if (patientAuthMode === 'register') {
+      result = await apiRequest('public/patient/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: String(data.get('name') || '').trim(),
+          phone: normalizeMobilePhone(String(data.get('identifier') || '')),
+          email: String(data.get('email') || '').trim(),
+          password: String(data.get('password') || '')
+        })
+      });
+    } else {
+      result = await apiRequest('public/patient/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          identifier: String(data.get('identifier') || '').trim(),
+          password: String(data.get('password') || '')
+        })
+      });
+    }
+    patientAuthForm.reset();
+    patientProfile = result.patient;
+    showPublicBookingView();
+    showToast(patientAuthMode === 'register' ? 'Patient account created & signed in.' : 'Signed in as patient.');
+  } catch (error) {
+    if (patientAuthMessage) {
+      patientAuthMessage.textContent = error.message;
+      patientAuthMessage.hidden = false;
+    }
+  } finally {
+    submitBtn.disabled = false;
+  }
+});
+
 checkAuthentication();

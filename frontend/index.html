@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>CarePoint | Clinical &amp; Hospital Operations</title>
-  <link rel="stylesheet" href="style.css?v=portal-hospitals-20261207" />
-  <script src="script.js?v=portal-hospitals-20261207" defer></script>
+  <link rel="stylesheet" href="style.css?v=patient-login-kgmu-20261207" />
+  <script src="script.js?v=patient-login-kgmu-20261207" defer></script>
 </head>
 <body>
   <main class="auth-screen" id="authScreen" aria-labelledby="authTitle">
@@ -18,9 +18,10 @@
       <div class="portal-topbar-inner">
         <a class="brand" href="#" aria-label="CarePoint">
           <span class="brand-mark" aria-hidden="true">+</span>
-          <span>CarePoint<small>PUBLIC HEALTH &amp; HOSPITAL DIRECTORY</small></span>
+          <span>care<span class="brand-light">point</span><small>HOSPITAL &amp; OPD PORTAL</small></span>
         </a>
         <div class="portal-topbar-actions">
+          <button class="button button-primary" id="portalPatientAuthBtn" type="button">Patient login</button>
           <button class="button button-quiet" id="portalStaffLoginBtn" type="button">Hospital staff login</button>
         </div>
       </div>
@@ -69,6 +70,27 @@
       </section>
     </div>
 
+    <div class="auth-card-stage" id="patientAuthStage" hidden>
+      <section class="auth-card">
+        <span class="eyebrow" id="patientAuthEyebrow">PATIENT PORTAL ACCESS</span>
+        <h1 id="patientAuthTitle">Patient sign in</h1>
+        <p class="auth-intro" id="patientAuthIntro">Sign in with your mobile number or email to view and manage your hospital appointments.</p>
+        <p class="auth-message" id="patientAuthMessage" role="status" aria-live="polite" hidden></p>
+        <form id="patientAuthForm">
+          <label class="form-field" id="patientAuthNameField" hidden>Full name<input name="name" maxlength="100" autocomplete="name" placeholder="e.g. Aanya Sharma" /></label>
+          <label class="form-field" id="patientAuthIdentifierField"><span id="patientAuthIdentifierLabel">Mobile number or email</span><input name="identifier" required maxlength="150" placeholder="9876543210 or patient@example.com" /></label>
+          <label class="form-field" id="patientAuthEmailField" hidden>Email address (optional)<input name="email" type="email" maxlength="150" autocomplete="email" placeholder="patient@example.com" /></label>
+          <label class="form-field">Password<input name="password" type="password" required minlength="6" maxlength="200" autocomplete="current-password" placeholder="Minimum 6 characters" /></label>
+          <button class="button button-primary auth-submit" id="patientAuthSubmit" type="submit">Sign in</button>
+        </form>
+        <div class="auth-links">
+          <button class="auth-mode-toggle" id="patientAuthModeToggle" type="button">New patient? Create an account</button>
+          <button class="auth-mode-toggle" id="patientAuthBackBtn" type="button">Back to hospital directory</button>
+        </div>
+        <p class="auth-footnote">You can also book appointments without signing in, or sign in to keep a history of all hospital visits.</p>
+      </section>
+    </div>
+
     <section class="public-portal" id="publicBookingCard">
       <div class="portal-intro-bar">
         <div>
@@ -100,6 +122,7 @@
           <span class="eyebrow">OPD &amp; EMERGENCY BOOKING</span>
           <h2>Book a hospital visit</h2>
           <p class="auth-intro">Choose a hospital from the directory or dropdown and fill patient details.</p>
+          <div class="patient-session-bar" id="patientSessionBar" hidden></div>
           <div class="selected-hospital-banner" id="publicSelectedHospitalBanner" hidden></div>
           <form id="publicBookingForm">
             <label class="form-field">Hospital<select name="hospitalId" required><option value="">Loading hospitals...</option></select></label>
@@ -113,10 +136,22 @@
             </div>
             <p class="auth-message" id="publicBookingMessage" role="status" aria-live="polite" hidden></p>
             <button class="button button-primary auth-submit" type="submit">Submit booking</button>
+            <button class="button button-quiet public-back-button" id="publicBookingPatientLoginBtn" type="button">Patient login / track my bookings</button>
             <button class="button button-quiet public-back-button" id="publicBookingBack" type="button">Hospital staff / admin login</button>
           </form>
         </aside>
       </div>
+
+      <section class="panel table-panel patient-bookings-panel" id="patientBookingsSection" hidden>
+        <div class="panel-header">
+          <div>
+            <h3>My Booked Appointments</h3>
+            <p id="patientBookingsSummary">Your registered hospital visits</p>
+          </div>
+          <button type="button" class="button button-quiet" id="patientLogoutBtn">Sign out</button>
+        </div>
+        <div id="patientBookingsList" class="table-wrap"></div>
+      </section>
 
       <footer class="portal-footer">
         <span>CarePoint Public Health Portal</span>
@@ -129,7 +164,7 @@
     <aside class="sidebar" id="sidebar">
       <a class="brand sidebar-brand" href="#dashboard" data-page="dashboard" aria-label="CarePoint home">
         <span class="brand-mark" aria-hidden="true">+</span>
-        <span>CarePoint<small>HOSPITAL SYSTEM</small></span>
+        <span>care<span class="brand-light">point</span><small>HOSPITAL MANAGEMENT</small></span>
       </a>
 
       <div class="nav-label">CLINICAL DESK</div>

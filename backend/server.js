@@ -12,6 +12,7 @@ app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3001;
 const scrypt = promisify(scryptCallback);
 const SESSION_COOKIE = 'carepoint_session';
+const PATIENT_SESSION_COOKIE = 'carepoint_patient_session';
 const SESSION_DURATION_MS = 8 * 60 * 60 * 1000;
 
 app.use(cors({
@@ -112,6 +113,8 @@ async function ensureAuthTables() {
         ['Sector 18, Link Road', 'Noida', 'Uttar Pradesh', '0120-4102200']
       );
       const seededHospitals = [
+        ["KGMU (King George's Medical University), Lucknow", 'government', 'Shah Mina Road, Chowk', 'Lucknow', 'Uttar Pradesh', '0522-2257540'],
+        ['BHU (Sir Sunderlal Hospital, IMS-BHU), Varanasi', 'government', 'Banaras Hindu University Campus, Lanka', 'Varanasi', 'Uttar Pradesh', '0542-2307500'],
         ['District Government Hospital', 'government', 'Civil Lines, Station Road', 'Lucknow', 'Uttar Pradesh', '0522-2234100'],
         ['State Medical College & Hospital', 'government', 'Medical Campus Marg', 'Kanpur', 'Uttar Pradesh', '0512-2535400'],
         ['City Civil Government Hospital', 'government', 'Cantt Road, Sigra', 'Varanasi', 'Uttar Pradesh', '0542-2501122'],
@@ -183,6 +186,31 @@ async function ensureAuthTables() {
       if (!otpHashColumns.length) {
         await db.query('ALTER TABLE admin_login_challenges ADD COLUMN otp_hash CHAR(64) NULL AFTER demo_mode');
       }
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS patient_accounts (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+          name VARCHAR(100) NOT NULL,
+          email VARCHAR(150) NULL,
+          mobile_phone VARCHAR(20) NOT NULL,
+          password_hash VARCHAR(255) NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          UNIQUE KEY unique_patient_mobile (mobile_phone),
+          UNIQUE KEY unique_patient_email (email)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS patient_sessions (
+          token_hash CHAR(64) NOT NULL,
+          patient_account_id BIGINT UNSIGNED NOT NULL,
+          expires_at DATETIME NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (token_hash),
+          KEY idx_patient_sessions_expiry (expires_at),
+          CONSTRAINT fk_patient_sessions_account FOREIGN KEY (patient_account_id) REFERENCES patient_accounts(id)
+            ON UPDATE CASCADE ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
     })().catch((error) => {
       authTablesReady = null;
       throw error;
@@ -218,6 +246,67 @@ function clearSessionCookie(res) {
     secure: process.env.NODE_ENV === 'production' || process.env.RENDER === 'true',
     path: '/'
   });
+}
+
+function getCookieValue(req, cookieName) {
+  const cookieHeader = req.headers.cookie || '';
+  const entry = cookieHeader.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${cookieName}=`));
+  return entry ? decodeURIComponent(entry.slice(cookieName.length + 1)) : '';
+}
+
+function getPatientSessionToken(req) {
+  return getCookieValue(req, PATIENT_SESSION_COOKIE);
+}
+
+function setPatientSessionCookie(res, token) {
+  res.cookie(PATIENT_SESSION_COOKIE, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production' || process.env.RENDER === 'true',
+    path: '/',
+    maxAge: SESSION_DURATION_MS
+  });
+}
+
+function clearPatientSessionCookie(res) {
+  res.clearCookie(PATIENT_SESSION_COOKIE, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production' || process.env.RENDER === 'true',
+    path: '/'
+  });
+}
+
+function publicPatient(patient) {
+  return {
+    id: patient.id,
+    name: patient.name,
+    email: patient.email || '',
+    phone: patient.mobile_phone || patient.phone || ''
+  };
+}
+
+async function getPatientForToken(token) {
+  if (!token) return null;
+  const [rows] = await db.execute(`
+    SELECT patient_accounts.id, patient_accounts.name, patient_accounts.email, patient_accounts.mobile_phone
+    FROM patient_sessions
+    INNER JOIN patient_accounts ON patient_accounts.id = patient_sessions.patient_account_id
+    WHERE patient_sessions.token_hash = ? AND patient_sessions.expires_at > NOW()
+    LIMIT 1
+  `, [hashSessionToken(token)]);
+  return rows[0] || null;
+}
+
+async function createPatientSession(connection, patientAccountId, res) {
+  const token = randomBytes(32).toString('base64url');
+  const expiresAt = new Date(Date.now() + SESSION_DURATION_MS);
+  await connection.execute(
+    'INSERT INTO patient_sessions (token_hash, patient_account_id, expires_at) VALUES (?, ?, ?)',
+    [hashSessionToken(token), patientAccountId, expiresAt]
+  );
+  if (res) setPatientSessionCookie(res, token);
+  return token;
 }
 
 function publicAdmin(admin) {
@@ -891,6 +980,162 @@ app.get('/api/public/health', (req, res) => {
   res.json({ success: true, service: 'CarePoint Patient Booking' });
 });
 
+app.get('/api/public/patient/status', async (req, res) => {
+  try {
+    await ensureAuthTables();
+    const patient = await getPatientForToken(getPatientSessionToken(req));
+    res.json({ authenticated: Boolean(patient), patient: patient ? publicPatient(patient) : null });
+  } catch (error) {
+    console.error('Patient auth status error:', error.message);
+    res.status(500).json({ message: 'Could not check patient session.' });
+  }
+});
+
+app.post('/api/public/patient/register', async (req, res) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  const email = typeof req.body?.email === 'string' && req.body.email.trim() ? req.body.email.trim().toLowerCase() : '';
+  const phone = normalizeMobilePhone(req.body?.phone);
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!name || name.length > 100 || !validMobilePhone(phone) ||
+      (email && (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) ||
+      password.length < 6 || password.length > 200) {
+    return res.status(400).json({ message: 'Enter your name, 10-digit mobile number, valid email (optional), and password (min 6 chars).' });
+  }
+  let connection;
+  try {
+    await ensureAuthTables();
+    connection = await db.getConnection();
+    const [existing] = await connection.execute(
+      email
+        ? 'SELECT id, email, mobile_phone FROM patient_accounts WHERE mobile_phone = ? OR email = ? LIMIT 1'
+        : 'SELECT id, email, mobile_phone FROM patient_accounts WHERE mobile_phone = ? LIMIT 1',
+      email ? [phone, email] : [phone]
+    );
+    if (existing.length) {
+      const sameEmail = email && existing[0].email === email;
+      return res.status(409).json({ message: sameEmail ? 'Is email par patient account pehle se bana hai.' : 'Is mobile number par patient account pehle se bana hai.' });
+    }
+    const passwordHash = await hashPassword(password);
+    const [result] = await connection.execute(
+      'INSERT INTO patient_accounts (name, email, mobile_phone, password_hash) VALUES (?, ?, ?, ?)',
+      [name, email || null, phone, passwordHash]
+    );
+    const patient = { id: result.insertId, name, email, mobile_phone: phone };
+    await createPatientSession(connection, patient.id, res);
+    res.status(201).json({ authenticated: true, patient: publicPatient(patient), message: 'Patient account created.' });
+  } catch (error) {
+    console.error('Patient register error:', error.message);
+    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'Account already exists with this mobile number or email.' });
+    res.status(500).json({ message: 'Patient account could not be created.' });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+app.post('/api/public/patient/login', async (req, res) => {
+  const identifier = typeof req.body?.identifier === 'string' ? req.body.identifier.trim() : '';
+  const emailInput = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const phoneInput = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const raw = identifier || emailInput || phoneInput;
+  const email = raw.includes('@') ? raw.toLowerCase() : '';
+  const phone = !email && raw ? normalizeMobilePhone(raw) : '';
+  if ((!email && !phone) || !password || password.length > 200) {
+    return res.status(400).json({ message: 'Enter your registered mobile number or email and password.' });
+  }
+  try {
+    await ensureAuthTables();
+    const [rows] = await db.execute(
+      email
+        ? 'SELECT id, name, email, mobile_phone, password_hash FROM patient_accounts WHERE email = ? LIMIT 1'
+        : 'SELECT id, name, email, mobile_phone, password_hash FROM patient_accounts WHERE mobile_phone = ? LIMIT 1',
+      [email || phone]
+    );
+    const account = rows[0];
+    const ok = account ? await verifyPassword(password, account.password_hash) : false;
+    if (!ok) return res.status(401).json({ message: 'Mobile number, email ya password galat hai.' });
+    const connection = await db.getConnection();
+    try {
+      await createPatientSession(connection, account.id, res);
+    } finally {
+      connection.release();
+    }
+    res.json({ authenticated: true, patient: publicPatient(account) });
+  } catch (error) {
+    console.error('Patient login error:', error.message);
+    res.status(500).json({ message: 'Could not sign in as patient.' });
+  }
+});
+
+app.post('/api/public/patient/logout', async (req, res) => {
+  try {
+    const token = getPatientSessionToken(req);
+    if (token) {
+      await ensureAuthTables();
+      await db.execute('DELETE FROM patient_sessions WHERE token_hash = ?', [hashSessionToken(token)]);
+    }
+    clearPatientSessionCookie(res);
+    res.json({ success: true });
+  } catch (error) {
+    clearPatientSessionCookie(res);
+    res.status(500).json({ message: 'Could not sign out cleanly.' });
+  }
+});
+
+app.get('/api/public/patient/appointments', async (req, res) => {
+  try {
+    await ensureAuthTables();
+    await ensureAppointmentsTable();
+    const patient = await getPatientForToken(getPatientSessionToken(req));
+    if (!patient) return res.status(401).json({ message: 'Please sign in as a patient to view your bookings.' });
+    const [rows] = await db.execute(`
+      SELECT appointments.appointment_code AS id, appointments.hospital_id AS hospitalId,
+             COALESCE(hospitals.name, 'Hospital') AS hospitalName,
+             COALESCE(hospitals.hospital_type, 'private') AS hospitalType,
+             appointments.patient_name AS patient, appointments.doctor_name AS doctor,
+             appointments.department, DATE_FORMAT(appointments.appointment_date, '%Y-%m-%d') AS date,
+             TIME_FORMAT(appointments.appointment_time, '%H:%i') AS time,
+             appointments.status, appointments.appointment_type AS appointmentType,
+             appointments.consultation_fee AS consultationFee
+      FROM appointments
+      LEFT JOIN hospitals ON hospitals.id = appointments.hospital_id
+      WHERE appointments.patient_account_id = ?
+      ORDER BY appointments.created_at DESC, appointments.id DESC
+    `, [patient.id]);
+    res.json(rows);
+  } catch (error) {
+    console.error('Patient appointments fetch error:', error.message);
+    res.status(500).json({ message: 'Could not load your appointments.' });
+  }
+});
+
+app.patch('/api/public/patient/appointments/:code/cancel', async (req, res) => {
+  const code = typeof req.params.code === 'string' ? req.params.code.trim() : '';
+  if (!code || code.length > 32) return res.status(400).json({ message: 'Valid booking reference required.' });
+  try {
+    await ensureAuthTables();
+    await ensureAppointmentsTable();
+    const patient = await getPatientForToken(getPatientSessionToken(req));
+    if (!patient) return res.status(401).json({ message: 'Please sign in as a patient.' });
+    const [existing] = await db.execute(
+      'SELECT id, status FROM appointments WHERE appointment_code = ? AND patient_account_id = ? LIMIT 1',
+      [code, patient.id]
+    );
+    if (!existing.length) return res.status(404).json({ message: 'Appointment not found.' });
+    if (existing[0].status !== 'Pending') {
+      return res.status(400).json({ message: 'Only pending appointments can be cancelled online.' });
+    }
+    await db.execute(
+      "UPDATE appointments SET status = 'Cancelled' WHERE appointment_code = ? AND patient_account_id = ?",
+      [code, patient.id]
+    );
+    res.json({ id: code, status: 'Cancelled' });
+  } catch (error) {
+    console.error('Patient appointment cancel error:', error.message);
+    res.status(500).json({ message: 'Could not cancel this booking.' });
+  }
+});
+
 app.post('/api/public/appointments', async (req, res) => {
   const body = req.body || {};
   const hospitalId = Number(body.hospitalId);
@@ -912,12 +1157,14 @@ app.post('/api/public/appointments', async (req, res) => {
     await ensureAuthTables();
     await ensureDashboardTables();
     await ensureAppointmentsTable();
+    const loggedInPatient = await getPatientForToken(getPatientSessionToken(req));
     const [doctorRows] = await db.execute(`
       SELECT doctors.name, doctors.hospital_id, doctors.service_type, doctors.consultation_fee,
-             departments.name AS department
+             departments.name AS department, hospitals.name AS hospital_name
       FROM doctors
       INNER JOIN departments ON departments.id = doctors.department_id
-      WHERE doctors.id = ? AND doctors.hospital_id = ? AND departments.hospital_id = ?
+      INNER JOIN hospitals ON hospitals.id = doctors.hospital_id
+      WHERE doctors.id = ? AND doctors.hospital_id = ? AND departments.hospital_id = ? AND hospitals.active = 1
       LIMIT 1
     `, [doctorId, hospitalId, hospitalId]);
     if (!doctorRows.length) return res.status(400).json({ message: 'This doctor is not available at the selected hospital.' });
@@ -931,17 +1178,21 @@ app.post('/api/public/appointments', async (req, res) => {
     const now = localNowDateTime();
     const appointmentDate = emergencyNow ? now.date : date;
     const appointmentTime = emergencyNow ? now.time : time;
-    const [result] = await db.execute(`
+    const effectivePhone = patientPhone || (loggedInPatient ? loggedInPatient.mobile_phone : '');
+    await db.execute(`
       INSERT INTO appointments
-      (appointment_code, hospital_id, admin_id, patient_name, patient_phone, sms_consent, doctor_name, department, appointment_type, consultation_fee, appointment_date, appointment_time, status)
-      VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
+      (appointment_code, hospital_id, patient_account_id, admin_id, patient_name, patient_phone, sms_consent, doctor_name, department, appointment_type, consultation_fee, appointment_date, appointment_time, status)
+      VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
     `, [
-      appointmentCode, hospitalId, patient, patientPhone || null, patientPhone ? 1 : 0,
+      appointmentCode, hospitalId, loggedInPatient ? loggedInPatient.id : null, patient,
+      effectivePhone || null, effectivePhone ? 1 : 0,
       doctorRows[0].name, doctorRows[0].department, appointmentType, doctorRows[0].consultation_fee,
       appointmentDate, appointmentTime
     ]);
     res.status(201).json({
       id: appointmentCode,
+      hospitalId,
+      hospitalName: doctorRows[0].hospital_name,
       patient,
       doctor: doctorRows[0].name,
       department: doctorRows[0].department,
@@ -1115,6 +1366,11 @@ async function ensureAppointmentsTable() {
       if (!hospitalColumns.length) {
         await db.query('ALTER TABLE appointments ADD COLUMN hospital_id BIGINT UNSIGNED NULL AFTER admin_id');
         await db.query('ALTER TABLE appointments ADD KEY idx_appointments_hospital (hospital_id)');
+      }
+      const [patientAccountColumns] = await db.query("SHOW COLUMNS FROM appointments LIKE 'patient_account_id'");
+      if (!patientAccountColumns.length) {
+        await db.query('ALTER TABLE appointments ADD COLUMN patient_account_id BIGINT UNSIGNED NULL AFTER hospital_id');
+        await db.query('ALTER TABLE appointments ADD KEY idx_appointments_patient_account (patient_account_id)');
       }
       const [appointmentTypeColumns] = await db.query("SHOW COLUMNS FROM appointments LIKE 'appointment_type'");
       if (!appointmentTypeColumns.length) await db.query("ALTER TABLE appointments ADD COLUMN appointment_type ENUM('appointment','emergency') NOT NULL DEFAULT 'appointment' AFTER department");
