@@ -53,6 +53,12 @@ async function apiRequest(endpoint, options = {}) {
     }
   });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && adminProfile && !endpoint.startsWith('auth/') && !endpoint.startsWith('public/')) {
+    adminProfile = null;
+    adminAccounts = [];
+    adminAccountsLoaded = false;
+    setAuthMode('login', data.message || 'Your staff session ended or was revoked by the Main Founder.');
+  }
   if (!response.ok) throw new Error(data.message || `Request failed (${response.status}).`);
   return data;
 }
@@ -104,8 +110,14 @@ const searchToggle = document.getElementById('searchToggle');
 const authScreen = document.getElementById('authScreen');
 const authForm = document.getElementById('authForm');
 const authNameField = document.getElementById('authNameField');
+const authRegisterTypeField = document.getElementById('authRegisterTypeField');
 const authHospitalField = document.getElementById('authHospitalField');
+const authJoinHospitalField = document.getElementById('authJoinHospitalField');
+const authStaffRoleField = document.getElementById('authStaffRoleField');
 const authHospitalMetaRow = document.getElementById('authHospitalMetaRow');
+const authStaffPinField = document.getElementById('authStaffPinField');
+const authStaffPinLabel = document.getElementById('authStaffPinLabel');
+const authStaffPinHint = document.getElementById('authStaffPinHint');
 const authCardStage = document.getElementById('authCardStage');
 const portalStaffLoginBtn = document.getElementById('portalStaffLoginBtn');
 const portalPatientAuthBtn = document.getElementById('portalPatientAuthBtn');
@@ -252,7 +264,11 @@ function dashboardView() {
       : todaySchedule.length
         ? todaySchedule.map((item) => `<div class="schedule-item"><span class="schedule-time">${formatTime(item.time)}</span><span class="schedule-line"></span><span class="schedule-detail"><strong>${safe(item.patient)}</strong><small>${safe(item.doctor)} · ${safe(item.department)}</small></span></div>`).join('')
         : '<p class="empty-state">No appointments scheduled for today.</p>';
+  const pinWarningBanner = adminProfile?.isFounder && !adminProfile?.pinConfigured
+    ? `<div class="pin-warning-banner" role="alert"><div><strong>Hospital Staff PIN not configured yet</strong><p>Set a secret Staff PIN so only authorized doctors and staff of ${safe(hospitalLabel)} can access staff tools.</p></div><button class="button button-primary" type="button" data-page="settings">Set Staff PIN in Settings</button></div>`
+    : '';
   return `<div class="welcome-row"><div><h2>Welcome, Admin</h2><p>Here’s what’s happening at <strong>${safe(hospitalLabel)}</strong> today · ${formatDate(todayISO)}</p></div><button class="button button-primary" data-action="new-appointment"><span>+</span> New appointment</button></div>
+    ${pinWarningBanner}
     <div class="stat-grid">
       <article class="stat-card"><div class="stat-top">Total patients <span class="stat-icon teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span></div><div class="stat-value">${patientsLoading ? '—' : patientsError ? 'Unavailable' : patients.length.toLocaleString('en-IN')}</div><div class="stat-note">${patientsError ? safe(patientsError) : 'Registered records'}</div></article>
       <article class="stat-card"><div class="stat-top">Appointments today <span class="stat-icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span></div><div class="stat-value">${todayAppointments}</div><div class="stat-note">${confirmed} confirmed total</div></article>
@@ -348,16 +364,26 @@ function settingsView() {
           <div class="modal-actions"><button class="button button-primary" type="submit">Update password</button></div>
         </form>
       </section>
-      <section class="panel settings-form settings-section"><h3>Add an admin account</h3><p>Each admin signs in with their own email and password.</p>
-        <form id="adminForm">
+      <section class="panel settings-form settings-section">
+        <h3>Hospital Staff PIN security</h3>
+        <p>${adminProfile?.isFounder ? 'Only staff & doctors with this secret PIN can log in. Change the PIN anytime a staff member leaves to lock out old access.' : 'Only your Hospital Main Founder can set or rotate the Hospital Staff PIN.'}</p>
+        ${adminProfile?.isFounder ? `<form id="hospitalPinForm">
+          <label class="form-field">${adminProfile?.pinConfigured ? 'New Hospital Staff PIN (4–20 characters)' : 'Set Hospital Staff PIN (4–20 characters)'}<input name="newPin" type="password" required minlength="4" maxlength="20" autocomplete="off" placeholder="Enter secret PIN for staff only" /></label>
+          <label class="check-field"><input type="checkbox" name="revokeOtherSessions" checked /> Sign out all other staff &amp; doctor sessions immediately</label>
+          <div class="modal-actions"><span class="${adminProfile?.pinConfigured ? 'admin-you' : 'admin-badge-revoked'}">${adminProfile?.pinConfigured ? 'PIN Active' : 'PIN Not Set'}</span><button class="button button-primary" type="submit">${adminProfile?.pinConfigured ? 'Rotate Staff PIN' : 'Save Staff PIN'}</button></div>
+        </form>` : `<p class="detail-empty">Current PIN status: <strong>${adminProfile?.pinConfigured ? 'Active & protected' : 'Pending setup by Main Founder'}</strong></p>`}
+      </section>
+      <section class="panel settings-form settings-section"><h3>Add doctor or staff account</h3><p>${adminProfile?.isFounder ? 'Add verified hospital staff or doctors. Patients cannot access staff accounts without your Hospital PIN and active permission.' : 'Only the Main Founder can add new staff or doctors directly.'}</p>
+        ${adminProfile?.isFounder ? `<form id="adminForm">
           <label class="form-field">Full name<input name="name" required maxlength="100" autocomplete="name" /></label>
+          <label class="form-field">Staff role<select name="role"><option value="Doctor">Doctor</option><option value="Staff">Hospital Staff</option></select></label>
           <label class="form-field">Email<input name="email" type="email" required maxlength="150" autocomplete="email" /></label>
           <label class="form-field">Mobile number<input name="phone" type="tel" required maxlength="20" autocomplete="tel" placeholder="9876543210 or +919876543210" title="Enter a 10-digit Indian mobile or include your country code." /></label>
-          <label class="form-field">Initial password<input name="password" type="password" required minlength="10" maxlength="200" autocomplete="new-password" /></label>
-          <div class="modal-actions"><button class="button button-primary" type="submit">Create admin</button></div>
-        </form>
+          <label class="form-field">Initial password<input name="password" type="password" required minlength="6" maxlength="200" autocomplete="new-password" /></label>
+          <div class="modal-actions"><button class="button button-primary" type="submit">Add staff member</button></div>
+        </form>` : '<p class="detail-empty">Contact your Hospital Main Founder to add or manage staff permissions.</p>'}
       </section>
-      <section class="panel settings-form settings-section"><h3>Admin accounts</h3><p>Only account details are listed here; passwords are never shown.</p><div id="adminList" class="admin-list"><p class="detail-empty">Loading accounts...</p></div></section>
+      <section class="panel settings-form settings-section"><h3>Hospital staff &amp; founder permissions</h3><p>Only the Main Founder can revoke a departed doctor’s access or restore permission later.</p><div id="adminList" class="admin-list"><p class="detail-empty">Loading accounts...</p></div></section>
     </div>`;
 }
 
@@ -613,8 +639,24 @@ function renderAdminList() {
     return;
   }
   adminList.innerHTML = adminAccounts.length
-    ? adminAccounts.map((admin) => `<div class="admin-list-item"><span class="avatar avatar-admin">${safe(initialsFor(admin.name || 'Admin'))}</span><span class="admin-list-copy"><strong>${safe(admin.name)}</strong><small>${safe(admin.email)} · ${safe(admin.role || 'Administrator')}</small></span>${Number(admin.id) === Number(adminProfile?.id) ? '<span class="admin-you">You</span>' : ''}</div>`).join('')
-    : '<p class="detail-empty">No admin accounts found.</p>';
+    ? adminAccounts.map((admin) => {
+      const isSelf = Number(admin.id) === Number(adminProfile?.id);
+      const isFounder = Boolean(admin.isFounder);
+      const isRevoked = admin.status === 'revoked';
+      const roleLabel = isFounder ? 'Main Founder' : (admin.role || 'Staff');
+      const badges = [
+        isFounder ? '<span class="admin-badge-founder">Main Founder</span>' : '',
+        isSelf ? '<span class="admin-you">You</span>' : '',
+        isRevoked ? '<span class="admin-badge-revoked">Access Revoked</span>' : '<span class="admin-you">Active</span>'
+      ].filter(Boolean).join('');
+      const actionBtn = adminProfile?.isFounder && !isFounder && !isSelf
+        ? (isRevoked
+          ? `<button class="button button-primary btn-sm" type="button" data-action="toggle-admin-status" data-admin-id="${admin.id}" data-next-status="active">Restore permission</button>`
+          : `<button class="button button-danger btn-sm" type="button" data-action="toggle-admin-status" data-admin-id="${admin.id}" data-next-status="revoked">Remove access</button>`)
+        : '';
+      return `<div class="admin-list-item"><span class="avatar avatar-admin">${safe(initialsFor(admin.name || 'Admin'))}</span><span class="admin-list-copy"><strong>${safe(admin.name)}</strong><small>${safe(admin.email)} · ${safe(roleLabel)}</small></span><span class="admin-actions">${badges}${actionBtn}</span></div>`;
+    }).join('')
+    : '<p class="detail-empty">No staff accounts found.</p>';
 }
 
 async function loadAdmins() {
@@ -1065,6 +1107,49 @@ function closeProfileModal() {
   if (profileModalOpener instanceof HTMLElement && profileModalOpener.isConnected) profileModalOpener.focus();
 }
 
+async function populateStaffJoinHospitals() {
+  const select = authForm.elements.hospitalId;
+  if (!select) return;
+  try {
+    const hospitals = publicHospitalsCache.length ? publicHospitalsCache : await apiRequest('public/hospitals');
+    if (Array.isArray(hospitals)) publicHospitalsCache = hospitals;
+    const prev = select.value;
+    select.innerHTML = '<option value="">Select hospital...</option>' + publicHospitalsCache.map((h) => {
+      const cat = h.hospitalType === 'government' ? 'Govt' : 'Private';
+      return `<option value="${h.id}">${safe(h.name)} (${cat})${h.city ? ` · ${safe(h.city)}` : ''}</option>`;
+    }).join('');
+    if (prev && publicHospitalsCache.some((h) => String(h.id) === String(prev))) {
+      select.value = prev;
+    }
+  } catch {
+    select.innerHTML = '<option value="">Could not load hospitals</option>';
+  }
+}
+
+function updateAuthRegisterSubmode() {
+  const regType = authForm.elements.registrationType?.value || 'new_hospital';
+  const isJoin = regType === 'join_hospital';
+  if (authHospitalField) authHospitalField.hidden = isJoin;
+  if (authHospitalMetaRow) authHospitalMetaRow.hidden = isJoin;
+  if (authJoinHospitalField) authJoinHospitalField.hidden = !isJoin;
+  if (authStaffRoleField) authStaffRoleField.hidden = !isJoin;
+  if (authForm.elements.hospitalName) authForm.elements.hospitalName.required = !isJoin;
+  if (authForm.elements.hospitalId) authForm.elements.hospitalId.required = isJoin;
+
+  if (isJoin) {
+    authTitle.textContent = 'Join Hospital as Staff / Doctor';
+    authIntro.textContent = 'Select your hospital and enter the secret Staff PIN shared by the Main Founder.';
+    if (authStaffPinLabel) authStaffPinLabel.textContent = 'Hospital Staff PIN (provided by Founder)';
+    if (authStaffPinHint) authStaffPinHint.textContent = 'Patients cannot join hospital staff without the Main Founder’s secret PIN.';
+    populateStaffJoinHospitals();
+  } else {
+    authTitle.textContent = 'Register New Hospital (Founder)';
+    authIntro.textContent = 'Register as the Main Founder and set a secret Staff PIN for your hospital team.';
+    if (authStaffPinLabel) authStaffPinLabel.textContent = 'Set Hospital Staff PIN (4–20 characters)';
+    if (authStaffPinHint) authStaffPinHint.textContent = 'Keep this PIN private for hospital doctors & staff only. Only you as Founder can change it or revoke staff access.';
+  }
+}
+
 function setAuthMode(mode, message = '') {
   authScreen.hidden = false;
   appShell.hidden = true;
@@ -1094,25 +1179,28 @@ function setAuthMode(mode, message = '') {
   const phoneInput = authForm.elements.phone;
   const passwordInput = authForm.elements.password;
 
+  const staffPinInput = authForm.elements.staffPin;
+  const registrationTypeSelect = authForm.elements.registrationType;
+  const joinHospitalSelect = authForm.elements.hospitalId;
+
   if (mode === 'setup' || mode === 'register') {
-    authEyebrow.textContent = 'ADMIN REGISTRATION';
-    authTitle.textContent = 'Create Admin Account';
-    authIntro.textContent = 'Enter your details to create an administrator account.';
+    authEyebrow.textContent = 'HOSPITAL STAFF REGISTRATION';
+    if (authRegisterTypeField) authRegisterTypeField.hidden = false;
     if (authNameField) authNameField.hidden = false;
-    if (authHospitalField) authHospitalField.hidden = false;
-    if (authHospitalMetaRow) authHospitalMetaRow.hidden = false;
-    authForm.elements.hospitalName.required = true;
     if (authEmailField) authEmailField.hidden = false;
     if (authPhoneField) authPhoneField.hidden = false;
     if (authPasswordField) authPasswordField.hidden = false;
+    if (authStaffPinField) authStaffPinField.hidden = false;
 
     nameInput.required = true;
     emailInput.required = true;
     phoneInput.required = true;
     passwordInput.required = true;
+    if (staffPinInput) staffPinInput.required = true;
 
     phoneInput.placeholder = 'e.g. 9876543210';
-    authSubmit.textContent = 'Create account & Sign in';
+    authSubmit.textContent = 'Create staff account & Sign in';
+    updateAuthRegisterSubmode();
 
     if (authRegisterToggle) {
       authRegisterToggle.hidden = false;
@@ -1120,28 +1208,37 @@ function setAuthMode(mode, message = '') {
     }
     if (authForgotToggle) authForgotToggle.hidden = true;
   } else if (mode === 'login') {
-    authEyebrow.textContent = 'SECURE ADMIN ACCESS';
-    authTitle.textContent = 'Admin Sign In';
-    authIntro.textContent = 'Sign in with your email or mobile number and password.';
+    authEyebrow.textContent = 'HOSPITAL STAFF & FOUNDER ACCESS';
+    authTitle.textContent = 'Hospital Staff Sign In';
+    authIntro.textContent = 'Only hospital staff and doctors with the Hospital Staff PIN can sign in. Patients should use Patient Login.';
+    if (authRegisterTypeField) authRegisterTypeField.hidden = true;
     if (authNameField) authNameField.hidden = true;
     if (authHospitalField) authHospitalField.hidden = true;
+    if (authJoinHospitalField) authJoinHospitalField.hidden = true;
+    if (authStaffRoleField) authStaffRoleField.hidden = true;
     if (authHospitalMetaRow) authHospitalMetaRow.hidden = true;
-    authForm.elements.hospitalName.required = false;
+    if (authForm.elements.hospitalName) authForm.elements.hospitalName.required = false;
+    if (joinHospitalSelect) joinHospitalSelect.required = false;
     if (authEmailField) authEmailField.hidden = false;
     if (authPhoneField) authPhoneField.hidden = false;
     if (authPasswordField) authPasswordField.hidden = false;
+    if (authStaffPinField) authStaffPinField.hidden = false;
 
     nameInput.required = false;
     emailInput.required = false;
     phoneInput.required = false;
     passwordInput.required = true;
+    if (staffPinInput) staffPinInput.required = false;
+    if (authStaffPinLabel) authStaffPinLabel.textContent = 'Hospital Staff PIN';
+    if (authStaffPinHint) authStaffPinHint.textContent = 'Required for Hospital Staff & Doctors. Patients cannot access staff tools.';
+    if (registrationTypeSelect) registrationTypeSelect.value = 'new_hospital';
 
     phoneInput.placeholder = 'e.g. 9876543210';
-    authSubmit.textContent = 'Sign in';
+    authSubmit.textContent = 'Sign in to Staff Portal';
 
     if (authRegisterToggle) {
       authRegisterToggle.hidden = false;
-      authRegisterToggle.textContent = 'New admin? Create an account';
+      authRegisterToggle.textContent = 'Register new hospital or join with Staff PIN';
     }
     if (authForgotToggle) {
       authForgotToggle.hidden = false;
@@ -1149,15 +1246,21 @@ function setAuthMode(mode, message = '') {
     }
   } else if (mode === 'forgot') {
     authEyebrow.textContent = 'PASSWORD RECOVERY';
-    authTitle.textContent = 'Reset Admin Password';
+    authTitle.textContent = 'Reset Staff Password';
     authIntro.textContent = 'Enter your registered email or mobile number to receive a verification code.';
+    if (authRegisterTypeField) authRegisterTypeField.hidden = true;
     if (authNameField) authNameField.hidden = true;
     if (authHospitalField) authHospitalField.hidden = true;
+    if (authJoinHospitalField) authJoinHospitalField.hidden = true;
+    if (authStaffRoleField) authStaffRoleField.hidden = true;
     if (authHospitalMetaRow) authHospitalMetaRow.hidden = true;
-    authForm.elements.hospitalName.required = false;
+    if (authForm.elements.hospitalName) authForm.elements.hospitalName.required = false;
+    if (joinHospitalSelect) joinHospitalSelect.required = false;
     if (authEmailField) authEmailField.hidden = false;
     if (authPhoneField) authPhoneField.hidden = true;
     if (authPasswordField) authPasswordField.hidden = true;
+    if (authStaffPinField) authStaffPinField.hidden = true;
+    if (staffPinInput) staffPinInput.required = false;
 
     nameInput.required = false;
     emailInput.required = true;
@@ -1478,6 +1581,23 @@ document.addEventListener('click', (event) => {
     return;
   }
   if (action === 'appointment-status') { updateAppointmentStatus(actionElement.dataset.name, actionElement.dataset.status, actionElement); return; }
+  if (action === 'toggle-admin-status') {
+    const adminId = Number(actionElement.dataset.adminId);
+    const nextStatus = actionElement.dataset.nextStatus === 'active' ? 'active' : 'revoked';
+    actionElement.disabled = true;
+    apiRequest(`admins/${adminId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: nextStatus })
+    }).then((updated) => {
+      adminAccounts = adminAccounts.map((acc) => (Number(acc.id) === Number(adminId) ? { ...acc, status: updated.status } : acc));
+      renderAdminList();
+      showToast(updated.message || 'Staff access permission updated.');
+    }).catch((error) => {
+      actionElement.disabled = false;
+      showToast(error.message);
+    });
+    return;
+  }
   if (action === 'check-system') { checkSystemConnection(); return; }
   if (action === 'reset-settings') {
     preferences = { timeFormat: '12h', compactView: false, reducedMotion: false };
@@ -1595,6 +1715,11 @@ document.getElementById('profileModalCancel').addEventListener('click', closePro
 document.getElementById('logoutButton').addEventListener('click', handleLogout);
 document.querySelectorAll('.profile-mini, .top-profile').forEach((button) => button.addEventListener('click', openProfileModal));
 if (authModeToggle) authModeToggle.addEventListener('click', checkAuthentication);
+if (authForm.elements.registrationType) {
+  authForm.elements.registrationType.addEventListener('change', () => {
+    if (['setup', 'register'].includes(authForm.dataset.mode)) updateAuthRegisterSubmode();
+  });
+}
 if (authRegisterToggle) {
   authRegisterToggle.addEventListener('click', () => {
     const current = authForm.dataset.mode;
@@ -1625,20 +1750,36 @@ authForm.addEventListener('submit', async (event) => {
       return;
     }
     if (mode === 'setup' || mode === 'register') {
+      const registrationType = String(data.get('registrationType') || 'new_hospital');
       const name = String(data.get('name') || '').trim();
       const email = String(data.get('email') || '').trim();
       const phone = String(data.get('phone') || '').trim();
       const password = String(data.get('password') || '');
+      const staffPin = String(data.get('staffPin') || '').trim();
       const hospitalName = String(data.get('hospitalName') || '').trim();
+      const hospitalId = String(data.get('hospitalId') || '').trim();
       const hospitalType = String(data.get('hospitalType') || 'private');
       const city = String(data.get('city') || '').trim();
+      const staffRole = String(data.get('staffRole') || 'Doctor');
       const result = await apiRequest('auth/register', {
         method: 'POST',
-        body: JSON.stringify({ name, email, phone, password, hospitalName, hospitalType, city })
+        body: JSON.stringify({
+          registrationType,
+          name,
+          email,
+          phone,
+          password,
+          staffPin,
+          hospitalName,
+          hospitalId,
+          hospitalType,
+          city,
+          staffRole
+        })
       });
       authForm.reset();
       if (result.authenticated && result.admin) {
-        showToast('Admin account created! Signed in successfully.');
+        showToast(result.admin.isFounder ? 'Hospital registered! Signed in as Main Founder.' : 'Staff account created! Signed in.');
         enterApplication(result.admin);
         return;
       }
@@ -1652,13 +1793,14 @@ authForm.addEventListener('submit', async (event) => {
       const email = String(data.get('email') || '').trim();
       const phone = String(data.get('phone') || '').trim();
       const password = String(data.get('password') || '');
+      const staffPin = String(data.get('staffPin') || '').trim();
       if (!email && !phone) {
         setAuthMode('login', 'Please enter your email or mobile number.');
         return;
       }
       const result = await apiRequest('auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, phone, password })
+        body: JSON.stringify({ email, phone, password, staffPin })
       });
       authForm.reset();
       if (result.authenticated && result.admin) {
@@ -1869,6 +2011,31 @@ pageContent.addEventListener('submit', async (event) => {
     }
     return;
   }
+  if (event.target.id === 'hospitalPinForm') {
+    event.preventDefault();
+    const form = event.target;
+    const data = new FormData(form);
+    const submitButton = form.querySelector('button[type="submit"]');
+    submitButton.disabled = true;
+    try {
+      const res = await apiRequest('auth/hospital-pin', {
+        method: 'POST',
+        body: JSON.stringify({
+          newPin: String(data.get('newPin') || '').trim(),
+          revokeOtherSessions: data.has('revokeOtherSessions')
+        })
+      });
+      if (adminProfile) adminProfile.pinConfigured = true;
+      form.reset();
+      render();
+      showToast(res.message || 'Hospital Staff PIN updated.');
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      submitButton.disabled = false;
+    }
+    return;
+  }
   if (event.target.id === 'adminForm') {
     event.preventDefault();
     const form = event.target;
@@ -1878,13 +2045,19 @@ pageContent.addEventListener('submit', async (event) => {
     try {
       const admin = await apiRequest('admins', {
         method: 'POST',
-        body: JSON.stringify({ name: String(data.get('name')).trim(), email: String(data.get('email')).trim(), phone: normalizeMobilePhone(String(data.get('phone'))), password: String(data.get('password')) })
+        body: JSON.stringify({
+          name: String(data.get('name')).trim(),
+          role: String(data.get('role') || 'Doctor'),
+          email: String(data.get('email')).trim(),
+          phone: normalizeMobilePhone(String(data.get('phone'))),
+          password: String(data.get('password'))
+        })
       });
       adminAccounts.push(admin);
       adminAccountsError = '';
       renderAdminList();
       form.reset();
-      showToast('Admin account created. They can now sign in with their own credentials.');
+      showToast('Staff account created. They will need your Hospital Staff PIN to sign in.');
     } catch (error) {
       showToast(error.message);
     } finally {

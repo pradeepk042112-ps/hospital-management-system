@@ -104,6 +104,14 @@ async function ensureAuthTables() {
       if (!hospitalTypeColumns.length) {
         await db.query("ALTER TABLE hospitals ADD COLUMN hospital_type ENUM('government', 'private') NOT NULL DEFAULT 'private' AFTER name");
       }
+      const [staffPinColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'staff_pin_hash'");
+      if (!staffPinColumns.length) {
+        await db.query('ALTER TABLE hospitals ADD COLUMN staff_pin_hash VARCHAR(255) NULL AFTER phone');
+      }
+      const [pinUpdatedColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'pin_updated_at'");
+      if (!pinUpdatedColumns.length) {
+        await db.query('ALTER TABLE hospitals ADD COLUMN pin_updated_at TIMESTAMP NULL AFTER staff_pin_hash');
+      }
       await db.query(
         'INSERT IGNORE INTO hospitals (id, name, hospital_type, address, city, state, phone) VALUES (1, ?, ?, ?, ?, ?, ?)',
         ['Metro Multi-Specialty Hospital', 'private', 'Sector 18, Link Road', 'Noida', 'Uttar Pradesh', '0120-4102200']
@@ -149,6 +157,38 @@ async function ensureAuthTables() {
         await db.query('ALTER TABLE admins ADD KEY idx_admins_hospital (hospital_id)');
       }
       await db.query('UPDATE admins SET hospital_id = 1 WHERE hospital_id IS NULL');
+      const [founderColumns] = await db.query("SHOW COLUMNS FROM admins LIKE 'is_founder'");
+      if (!founderColumns.length) {
+        await db.query('ALTER TABLE admins ADD COLUMN is_founder TINYINT(1) NOT NULL DEFAULT 0 AFTER role');
+      }
+      const [statusColumns] = await db.query("SHOW COLUMNS FROM admins LIKE 'status'");
+      if (!statusColumns.length) {
+        await db.query("ALTER TABLE admins ADD COLUMN status ENUM('active', 'revoked') NOT NULL DEFAULT 'active' AFTER is_founder");
+      }
+      const [revokedAtColumns] = await db.query("SHOW COLUMNS FROM admins LIKE 'revoked_at'");
+      if (!revokedAtColumns.length) {
+        await db.query('ALTER TABLE admins ADD COLUMN revoked_at TIMESTAMP NULL AFTER status');
+      }
+      const [revokedByColumns] = await db.query("SHOW COLUMNS FROM admins LIKE 'revoked_by'");
+      if (!revokedByColumns.length) {
+        await db.query('ALTER TABLE admins ADD COLUMN revoked_by BIGINT UNSIGNED NULL AFTER revoked_at');
+      }
+      await db.query(`
+        UPDATE admins
+        INNER JOIN (
+          SELECT hospital_id, MIN(id) AS founder_id
+          FROM admins
+          WHERE hospital_id IS NOT NULL
+          GROUP BY hospital_id
+        ) AS earliest ON earliest.founder_id = admins.id
+        LEFT JOIN (
+          SELECT DISTINCT hospital_id
+          FROM admins
+          WHERE is_founder = 1
+        ) AS existing_founders ON existing_founders.hospital_id = earliest.hospital_id
+        SET admins.is_founder = 1, admins.role = 'Founder', admins.status = 'active'
+        WHERE existing_founders.hospital_id IS NULL
+      `);
       const [phoneColumns] = await db.query("SHOW COLUMNS FROM admins LIKE 'mobile_phone'");
       if (!phoneColumns.length) await db.query('ALTER TABLE admins ADD COLUMN mobile_phone VARCHAR(20) NULL AFTER email');
       const [phoneIndexes] = await db.query("SHOW INDEX FROM admins WHERE Key_name = 'unique_admin_mobile_phone'");
@@ -312,6 +352,20 @@ async function createPatientSession(connection, patientAccountId, res) {
   return token;
 }
 
+function normalizeStaffPin(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function validStaffPin(pin) {
+  return typeof pin === 'string' && pin.length >= 4 && pin.length <= 20 && !/\s/.test(pin);
+}
+
+function normalizeStaffRole(role) {
+  const clean = typeof role === 'string' ? role.trim() : '';
+  if (clean === 'Doctor' || clean === 'Staff' || clean === 'Administrator') return clean;
+  return 'Staff';
+}
+
 function publicAdmin(admin) {
   return {
     id: admin.id,
@@ -319,6 +373,9 @@ function publicAdmin(admin) {
     email: admin.email,
     phone: admin.mobile_phone || admin.phone || '',
     role: admin.role,
+    isFounder: Boolean(admin.is_founder ?? admin.isFounder),
+    status: admin.status || 'active',
+    pinConfigured: admin.pinConfigured !== undefined ? Boolean(admin.pinConfigured) : Boolean(admin.staff_pin_hash),
     hospitalId: admin.hospital_id || admin.hospitalId || null,
     hospitalName: admin.hospital_name || ''
   };
@@ -328,14 +385,61 @@ async function getAdminForToken(token) {
   if (!token) return null;
   const [rows] = await db.execute(`
     SELECT admins.id, admins.name, admins.email, admins.mobile_phone, admins.role,
-           admins.hospital_id, hospitals.name AS hospital_name
+           admins.is_founder, admins.status, admins.hospital_id,
+           hospitals.name AS hospital_name, hospitals.staff_pin_hash
     FROM admin_sessions
     INNER JOIN admins ON admins.id = admin_sessions.admin_id
     LEFT JOIN hospitals ON hospitals.id = admins.hospital_id
-    WHERE admin_sessions.token_hash = ? AND admin_sessions.expires_at > NOW()
+    WHERE admin_sessions.token_hash = ?
+      AND admin_sessions.expires_at > NOW()
+      AND admins.status = 'active'
     LIMIT 1
   `, [hashSessionToken(token)]);
   return rows[0] || null;
+}
+
+async function verifyHospitalPinForLogin(admin, staffPin) {
+  if (admin.status === 'revoked') {
+    return {
+      ok: false,
+      status: 403,
+      message: 'Your hospital staff access has been revoked by the Main Founder. Contact your Hospital Founder to restore permission.'
+    };
+  }
+  if (admin.staff_pin_hash) {
+    if (!staffPin) {
+      return {
+        ok: false,
+        status: 401,
+        message: 'Hospital Staff PIN is required. Patients cannot sign in to the hospital staff portal.'
+      };
+    }
+    const matches = await verifyPassword(staffPin, admin.staff_pin_hash);
+    if (!matches) {
+      return {
+        ok: false,
+        status: 401,
+        message: 'Invalid Hospital Staff PIN. Only authorized staff with the current hospital PIN can sign in.'
+      };
+    }
+    return { ok: true };
+  }
+  if (!admin.is_founder) {
+    return {
+      ok: false,
+      status: 403,
+      message: 'Hospital Staff PIN has not been set yet. Ask your Main Founder to sign in and set it in Settings.'
+    };
+  }
+  return { ok: true };
+}
+
+function requireFounder(req, res) {
+  if (!req.admin?.is_founder) {
+    res.status(403).json({ message: 'Only the Main Founder of this hospital can perform this action.' });
+    return false;
+  }
+  return true;
 }
 
 async function createAdminSession(connection, adminId, res) {
@@ -571,18 +675,29 @@ app.get('/api/auth/status', async (req, res) => {
 });
 
 app.post('/api/auth/register', async (req, res) => {
+  const registrationType = req.body?.registrationType === 'join_hospital' ? 'join_hospital' : 'new_hospital';
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const phone = normalizeMobilePhone(req.body?.phone);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const staffPin = normalizeStaffPin(req.body?.staffPin);
   const hospitalName = typeof req.body?.hospitalName === 'string' ? req.body.hospitalName.trim() : '';
+  const hospitalIdInput = Number(req.body?.hospitalId);
   const hospitalType = req.body?.hospitalType === 'government' ? 'government' : 'private';
   const city = typeof req.body?.city === 'string' ? req.body.city.trim().slice(0, 100) : '';
+  const staffRole = normalizeStaffRole(req.body?.staffRole || 'Doctor');
+
   if (!validAdminDetails(name, email, phone, password)) {
     return res.status(400).json({ message: 'Enter full name, valid email, 10-digit mobile number, and password (at least 6 characters).' });
   }
-  if (!hospitalName || hospitalName.length > 150) {
+  if (!validStaffPin(staffPin)) {
+    return res.status(400).json({ message: 'Enter a Hospital Staff PIN (4 to 20 characters, no spaces) to keep patients out of staff accounts.' });
+  }
+  if (registrationType === 'new_hospital' && (!hospitalName || hospitalName.length > 150)) {
     return res.status(400).json({ message: 'Hospital name is required.' });
+  }
+  if (registrationType === 'join_hospital' && (!Number.isInteger(hospitalIdInput) || hospitalIdInput <= 0)) {
+    return res.status(400).json({ message: 'Select the hospital you want to join.' });
   }
 
   let connection;
@@ -597,36 +712,86 @@ app.post('/api/auth/register', async (req, res) => {
     );
     if (existing.length) {
       const isSameEmail = existing[0].email === email;
-      return res.status(409).json({ message: isSameEmail ? 'Is email par already admin account bana hua hai.' : 'Is mobile number par already admin account bana hua hai.' });
+      return res.status(409).json({ message: isSameEmail ? 'Is email par already staff account bana hua hai.' : 'Is mobile number par already staff account bana hua hai.' });
     }
 
     const passwordHash = await hashPassword(password);
-    const [hospitalRows] = await connection.execute('SELECT id FROM hospitals WHERE name = ? LIMIT 1', [hospitalName]);
-    if (hospitalRows.length) {
-      return res.status(409).json({ message: 'An account or hospital with this name is already registered. Ask the hospital administrator to add you.' });
+    let newAdmin;
+    let adminId;
+
+    if (registrationType === 'join_hospital') {
+      const [hRows] = await connection.execute(
+        'SELECT id, name, staff_pin_hash FROM hospitals WHERE id = ? AND active = 1 LIMIT 1',
+        [hospitalIdInput]
+      );
+      if (!hRows.length) {
+        return res.status(404).json({ message: 'Selected hospital was not found.' });
+      }
+      const targetHospital = hRows[0];
+      if (!targetHospital.staff_pin_hash) {
+        return res.status(403).json({ message: 'This hospital has not set a Staff PIN yet. Ask the Main Founder to configure it in Settings.' });
+      }
+      if (!(await verifyPassword(staffPin, targetHospital.staff_pin_hash))) {
+        return res.status(401).json({ message: 'Invalid Hospital Staff PIN. Only staff with the Founder-shared PIN can register here.' });
+      }
+
+      await connection.beginTransaction();
+      const [result] = await connection.execute(
+        "INSERT INTO admins (name, email, mobile_phone, hospital_id, role, is_founder, status, password_hash) VALUES (?, ?, ?, ?, ?, 0, 'active', ?)",
+        [name, email, phone, targetHospital.id, staffRole, passwordHash]
+      );
+      adminId = result.insertId;
+      newAdmin = {
+        id: adminId,
+        name,
+        email,
+        mobile_phone: phone,
+        hospital_id: targetHospital.id,
+        hospital_name: targetHospital.name,
+        role: staffRole,
+        is_founder: 0,
+        status: 'active',
+        pinConfigured: true
+      };
+    } else {
+      const [hospitalRows] = await connection.execute('SELECT id FROM hospitals WHERE name = ? LIMIT 1', [hospitalName]);
+      if (hospitalRows.length) {
+        return res.status(409).json({ message: 'A hospital with this name already exists. Choose "Join an existing hospital" and enter its Staff PIN.' });
+      }
+      const staffPinHash = await hashPassword(staffPin);
+      await connection.beginTransaction();
+      const [hospitalResult] = await connection.execute(
+        'INSERT INTO hospitals (name, hospital_type, city, staff_pin_hash, pin_updated_at) VALUES (?, ?, ?, ?, NOW())',
+        [hospitalName, hospitalType, city || null, staffPinHash]
+      );
+      const hospitalId = hospitalResult.insertId;
+      const [result] = await connection.execute(
+        "INSERT INTO admins (name, email, mobile_phone, hospital_id, role, is_founder, status, password_hash) VALUES (?, ?, ?, ?, 'Founder', 1, 'active', ?)",
+        [name, email, phone, hospitalId, passwordHash]
+      );
+      await seedHospitalDefaults(connection, hospitalId);
+      adminId = result.insertId;
+      newAdmin = {
+        id: adminId,
+        name,
+        email,
+        mobile_phone: phone,
+        hospital_id: hospitalId,
+        hospital_name: hospitalName,
+        role: 'Founder',
+        is_founder: 1,
+        status: 'active',
+        pinConfigured: true
+      };
     }
 
-    await connection.beginTransaction();
-    const [hospitalResult] = await connection.execute(
-      'INSERT INTO hospitals (name, hospital_type, city) VALUES (?, ?, ?)',
-      [hospitalName, hospitalType, city || null]
-    );
-    const hospitalId = hospitalResult.insertId;
-    const [result] = await connection.execute(
-      'INSERT INTO admins (name, email, mobile_phone, hospital_id, role, password_hash) VALUES (?, ?, ?, ?, ?, ?)',
-      [name, email, phone, hospitalId, 'Administrator', passwordHash]
-    );
-    await seedHospitalDefaults(connection, hospitalId);
-
-    const newAdmin = { id: result.insertId, name, email, mobile_phone: phone, hospital_id: hospitalId, hospital_name: hospitalName, role: 'Administrator' };
-
     if (isTwilioConfigured() && !isDemoOtpEnabled()) {
-      const challenge = await createOtpChallenge(connection, result.insertId, phone);
+      const challenge = await createOtpChallenge(connection, adminId, phone);
       await connection.commit();
       return res.status(201).json({ otpRequired: true, ...challenge, phoneMasked: maskPhone(phone) });
     }
 
-    const sessionToken = await createAdminSession(connection, result.insertId);
+    const sessionToken = await createAdminSession(connection, adminId);
     await connection.commit();
     setSessionCookie(res, sessionToken);
     res.status(201).json({ authenticated: true, admin: publicAdmin(newAdmin), message: 'Admin account create ho gaya.' });
@@ -644,6 +809,7 @@ app.post('/api/auth/login', async (req, res) => {
   const emailInput = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const phoneInput = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const staffPin = normalizeStaffPin(req.body?.staffPin);
 
   let email = emailInput;
   let phone = phoneInput ? normalizeMobilePhone(phoneInput) : '';
@@ -661,8 +827,9 @@ app.post('/api/auth/login', async (req, res) => {
     await ensureAuthTables();
     let rows = [];
     const loginSelect = `
-      SELECT admins.id, admins.name, admins.email, admins.mobile_phone, admins.role, admins.password_hash,
-             admins.hospital_id, hospitals.name AS hospital_name
+      SELECT admins.id, admins.name, admins.email, admins.mobile_phone, admins.role,
+             admins.is_founder, admins.status, admins.password_hash,
+             admins.hospital_id, hospitals.name AS hospital_name, hospitals.staff_pin_hash
       FROM admins
       LEFT JOIN hospitals ON hospitals.id = admins.hospital_id
     `;
@@ -689,6 +856,11 @@ app.post('/api/auth/login', async (req, res) => {
     const admin = rows[0];
     const passwordMatches = admin && password.length <= 200 ? await verifyPassword(password, admin.password_hash) : false;
     if (!passwordMatches) return res.status(401).json({ message: 'Email, mobile number ya password galat hai.' });
+
+    const pinCheck = await verifyHospitalPinForLogin(admin, staffPin);
+    if (!pinCheck.ok) {
+      return res.status(pinCheck.status).json({ message: pinCheck.message });
+    }
 
     const connection = await db.getConnection();
     try {
@@ -734,7 +906,7 @@ app.post('/api/auth/resend-otp', async (req, res) => {
     connection = await db.getConnection();
     const challengeHash = hashSessionToken(challengeToken);
     const [rows] = await connection.execute(`
-      SELECT challenges.admin_id, challenges.demo_mode, admins.mobile_phone AS phone,
+      SELECT challenges.admin_id, challenges.demo_mode, admins.mobile_phone AS phone, admins.status,
       (challenges.created_at > DATE_SUB(NOW(), INTERVAL 60 SECOND)) AS recentlySent
       FROM admin_login_challenges AS challenges
       INNER JOIN admins ON admins.id = challenges.admin_id
@@ -742,6 +914,10 @@ app.post('/api/auth/resend-otp', async (req, res) => {
       LIMIT 1
     `, [challengeHash]);
     if (!rows.length) return res.status(401).json({ message: 'Sign-in challenge expired. Please sign in again.' });
+    if (rows[0].status === 'revoked') {
+      await connection.execute('DELETE FROM admin_login_challenges WHERE challenge_hash = ?', [challengeHash]);
+      return res.status(403).json({ message: 'Your staff access has been revoked by the Main Founder.' });
+    }
     if (Number(rows[0].recentlySent)) return res.status(429).json({ message: 'Please wait 60 seconds before requesting another OTP.' });
     if (Number(rows[0].demo_mode)) {
       if (!isDemoOtpEnabled()) return res.status(503).json({ message: 'This demo OTP challenge is no longer available. Sign in again.' });
@@ -780,8 +956,9 @@ app.post('/api/auth/verify-otp', async (req, res) => {
     const challengeHash = hashSessionToken(challengeToken);
     const [rows] = await connection.execute(`
       SELECT challenges.admin_id, challenges.attempts, challenges.demo_mode, challenges.otp_hash,
-      admins.id, admins.name, admins.email,
-      admins.mobile_phone, admins.role, admins.hospital_id, hospitals.name AS hospital_name
+      admins.id, admins.name, admins.email, admins.is_founder, admins.status,
+      admins.mobile_phone, admins.role, admins.hospital_id,
+      hospitals.name AS hospital_name, hospitals.staff_pin_hash
       FROM admin_login_challenges AS challenges
       INNER JOIN admins ON admins.id = challenges.admin_id
       LEFT JOIN hospitals ON hospitals.id = admins.hospital_id
@@ -790,6 +967,10 @@ app.post('/api/auth/verify-otp', async (req, res) => {
     `, [challengeHash]);
     const challenge = rows[0];
     if (!challenge) return res.status(401).json({ message: 'OTP expired. Sign in again to request a new code.' });
+    if (challenge.status === 'revoked') {
+      await connection.execute('DELETE FROM admin_login_challenges WHERE challenge_hash = ?', [challengeHash]);
+      return res.status(403).json({ message: 'Your staff access has been revoked by the Main Founder.' });
+    }
     if (Number(challenge.attempts) >= 5) {
       await connection.execute('DELETE FROM admin_login_challenges WHERE challenge_hash = ?', [challengeHash]);
       return res.status(429).json({ message: 'Too many incorrect OTP attempts. Sign in again to request a new code.' });
@@ -843,12 +1024,15 @@ app.post('/api/auth/forgot-password', async (req, res) => {
     await ensureAuthTables();
     const normalizedIdentifier = isEmail ? identifier.toLowerCase() : normalizedPhone;
     const [rows] = await db.execute(
-      'SELECT id, name, email, mobile_phone, role FROM admins WHERE mobile_phone = ? OR email = ? LIMIT 1',
+      'SELECT id, name, email, mobile_phone, role, status FROM admins WHERE mobile_phone = ? OR email = ? LIMIT 1',
       [normalizedIdentifier, normalizedIdentifier]
     );
     const admin = rows[0];
     if (!admin) {
       return res.status(404).json({ message: 'No admin account found with this email or mobile number.' });
+    }
+    if (admin.status === 'revoked') {
+      return res.status(403).json({ message: 'Your hospital staff access has been revoked by the Main Founder.' });
     }
     const connection = await db.getConnection();
     try {
@@ -886,7 +1070,8 @@ app.post('/api/auth/reset-password', async (req, res) => {
     const [rows] = await connection.execute(`
       SELECT challenges.admin_id, challenges.attempts, challenges.demo_mode, challenges.otp_hash,
       admins.id, admins.name, admins.email, admins.mobile_phone, admins.role,
-      admins.hospital_id, hospitals.name AS hospital_name
+      admins.is_founder, admins.status, admins.hospital_id,
+      hospitals.name AS hospital_name, hospitals.staff_pin_hash
       FROM admin_login_challenges AS challenges
       INNER JOIN admins ON admins.id = challenges.admin_id
       LEFT JOIN hospitals ON hospitals.id = admins.hospital_id
@@ -895,6 +1080,10 @@ app.post('/api/auth/reset-password', async (req, res) => {
     `, [challengeHash]);
     const challenge = rows[0];
     if (!challenge) return res.status(401).json({ message: 'OTP expired. Please start the password reset again.' });
+    if (challenge.status === 'revoked') {
+      await connection.execute('DELETE FROM admin_login_challenges WHERE challenge_hash = ?', [challengeHash]);
+      return res.status(403).json({ message: 'Your hospital staff access has been revoked by the Main Founder.' });
+    }
     if (Number(challenge.attempts) >= 5) {
       await connection.execute('DELETE FROM admin_login_challenges WHERE challenge_hash = ?', [challengeHash]);
       return res.status(429).json({ message: 'Too many incorrect OTP attempts. Please try again.' });
@@ -1261,40 +1450,164 @@ app.post('/api/auth/password', async (req, res) => {
   }
 });
 
+app.post('/api/auth/hospital-pin', async (req, res) => {
+  if (!requireFounder(req, res)) return;
+  const newPin = normalizeStaffPin(req.body?.newPin);
+  const revokeOtherSessions = req.body?.revokeOtherSessions !== false;
+  if (!validStaffPin(newPin)) {
+    return res.status(400).json({ message: 'Hospital Staff PIN must be 4 to 20 characters with no spaces.' });
+  }
+
+  let connection;
+  try {
+    const hospitalId = req.admin.hospital_id;
+    const pinHash = await hashPassword(newPin);
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    await connection.execute(
+      'UPDATE hospitals SET staff_pin_hash = ?, pin_updated_at = NOW() WHERE id = ?',
+      [pinHash, hospitalId]
+    );
+    if (revokeOtherSessions) {
+      await connection.execute(
+        'DELETE FROM admin_sessions WHERE admin_id IN (SELECT id FROM admins WHERE hospital_id = ? AND id <> ?)',
+        [hospitalId, req.admin.id]
+      );
+      await connection.execute(
+        'DELETE FROM admin_login_challenges WHERE admin_id IN (SELECT id FROM admins WHERE hospital_id = ? AND id <> ?)',
+        [hospitalId, req.admin.id]
+      );
+    }
+    await connection.commit();
+    res.json({
+      success: true,
+      pinConfigured: true,
+      revokedOtherSessions: revokeOtherSessions,
+      message: revokeOtherSessions
+        ? 'Hospital Staff PIN updated. All other active staff sessions were signed out and need the new PIN.'
+        : 'Hospital Staff PIN updated.'
+    });
+  } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
+    console.error('Hospital PIN update error:', error.message);
+    res.status(500).json({ message: 'Could not update the Hospital Staff PIN.' });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
 app.get('/api/admins', async (req, res) => {
   try {
     if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to continue.' });
     const [admins] = await db.execute(
-      'SELECT id, name, email, role, created_at AS createdAt FROM admins WHERE hospital_id = ? ORDER BY created_at, id',
+      `SELECT id, name, email, mobile_phone AS phone, role, is_founder AS isFounder, status,
+              revoked_at AS revokedAt, created_at AS createdAt
+       FROM admins
+       WHERE hospital_id = ?
+       ORDER BY is_founder DESC, created_at ASC, id ASC`,
       [req.admin.hospital_id || 1]
     );
-    res.json(admins);
+    res.json(admins.map((a) => ({ ...a, isFounder: Boolean(a.isFounder) })));
   } catch (error) {
     console.error('Admin list error:', error.message);
-    res.status(500).json({ message: 'Could not load admin accounts.' });
+    res.status(500).json({ message: 'Could not load staff accounts.' });
   }
 });
 
 app.post('/api/admins', async (req, res) => {
+  if (!requireFounder(req, res)) return;
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const phone = normalizeMobilePhone(req.body?.phone);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const role = normalizeStaffRole(req.body?.role || 'Doctor');
   if (!validAdminDetails(name, email, phone, password)) {
-    return res.status(400).json({ message: 'Enter a name, valid email, E.164 mobile number (+country code), and password with at least 6 characters.' });
+    return res.status(400).json({ message: 'Enter a name, valid email, 10-digit mobile number, and password with at least 6 characters.' });
   }
   try {
     const hospitalId = req.admin?.hospital_id || 1;
     const passwordHash = await hashPassword(password);
     const [result] = await db.execute(
-      'INSERT INTO admins (name, email, mobile_phone, hospital_id, password_hash) VALUES (?, ?, ?, ?, ?)',
-      [name, email, phone, hospitalId, passwordHash]
+      "INSERT INTO admins (name, email, mobile_phone, hospital_id, role, is_founder, status, password_hash) VALUES (?, ?, ?, ?, ?, 0, 'active', ?)",
+      [name, email, phone, hospitalId, role, passwordHash]
     );
-    res.status(201).json({ id: result.insertId, name, email, role: 'Administrator', hospitalId });
+    res.status(201).json({
+      id: result.insertId,
+      name,
+      email,
+      phone,
+      role,
+      isFounder: false,
+      status: 'active',
+      hospitalId
+    });
   } catch (error) {
-    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'An admin already uses this email or mobile number.' });
+    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ message: 'A staff account already uses this email or mobile number.' });
     console.error('Admin creation error:', error.message);
-    res.status(500).json({ message: 'Could not create this admin account.' });
+    res.status(500).json({ message: 'Could not create this staff account.' });
+  }
+});
+
+app.patch('/api/admins/:id/status', async (req, res) => {
+  if (!requireFounder(req, res)) return;
+  const targetId = Number(req.params.id);
+  const nextStatus = req.body?.status === 'revoked' ? 'revoked' : req.body?.status === 'active' ? 'active' : '';
+  if (!Number.isInteger(targetId) || targetId <= 0 || !nextStatus) {
+    return res.status(400).json({ message: 'Specify a valid staff account and status (active or revoked).' });
+  }
+  if (targetId === Number(req.admin.id)) {
+    return res.status(400).json({ message: 'Main Founder account cannot be revoked.' });
+  }
+
+  let connection;
+  try {
+    connection = await db.getConnection();
+    const [rows] = await connection.execute(
+      'SELECT id, name, email, mobile_phone AS phone, role, is_founder, status FROM admins WHERE id = ? AND hospital_id = ? LIMIT 1',
+      [targetId, req.admin.hospital_id]
+    );
+    if (!rows.length) {
+      return res.status(404).json({ message: 'Staff account not found in your hospital.' });
+    }
+    const target = rows[0];
+    if (target.is_founder) {
+      return res.status(400).json({ message: 'Main Founder account cannot be revoked.' });
+    }
+
+    await connection.beginTransaction();
+    if (nextStatus === 'revoked') {
+      await connection.execute(
+        "UPDATE admins SET status = 'revoked', revoked_at = NOW(), revoked_by = ? WHERE id = ? AND hospital_id = ?",
+        [req.admin.id, targetId, req.admin.hospital_id]
+      );
+      await connection.execute('DELETE FROM admin_sessions WHERE admin_id = ?', [targetId]);
+      await connection.execute('DELETE FROM admin_login_challenges WHERE admin_id = ?', [targetId]);
+    } else {
+      await connection.execute(
+        "UPDATE admins SET status = 'active', revoked_at = NULL, revoked_by = NULL WHERE id = ? AND hospital_id = ?",
+        [targetId, req.admin.hospital_id]
+      );
+    }
+    await connection.commit();
+
+    res.json({
+      id: target.id,
+      name: target.name,
+      email: target.email,
+      phone: target.phone,
+      role: target.role,
+      isFounder: false,
+      status: nextStatus,
+      message: nextStatus === 'revoked'
+        ? 'Staff access revoked immediately and all active sessions were terminated.'
+        : 'Staff permission restored by the Main Founder.'
+    });
+  } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
+    console.error('Staff status update error:', error.message);
+    res.status(500).json({ message: 'Could not update staff access permission.' });
+  } finally {
+    if (connection) connection.release();
   }
 });
 

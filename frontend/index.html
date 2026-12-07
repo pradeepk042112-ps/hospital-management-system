@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>ArogyaDesk | Hospital &amp; OPD Portal</title>
-  <link rel="stylesheet" href="style.css?v=arogyadesk-20261207" />
-  <script src="script.js?v=arogyadesk-20261207" defer></script>
+  <link rel="stylesheet" href="style.css?v=staff-pin-20261207" />
+  <script src="script.js?v=staff-pin-20261207" defer></script>
 </head>
 <body>
   <main class="auth-screen" id="authScreen" aria-labelledby="authTitle">
@@ -34,8 +34,25 @@
         <p class="auth-intro" id="authIntro">Sign in with your registered email or mobile number.</p>
         <p class="auth-message" id="authMessage" role="status" aria-live="polite" hidden></p>
         <form id="authForm">
+          <label class="form-field" id="authRegisterTypeField" hidden>Registration type
+            <select name="registrationType">
+              <option value="new_hospital">Register a new hospital (Main Founder)</option>
+              <option value="join_hospital">Join an existing hospital (Doctor / Staff with PIN)</option>
+            </select>
+          </label>
           <label class="form-field" id="authNameField" hidden>Full name<input name="name" maxlength="100" autocomplete="name" placeholder="e.g. Dr. Rajesh Sharma" /></label>
           <label class="form-field" id="authHospitalField" hidden>Hospital name<input name="hospitalName" maxlength="150" placeholder="e.g. District Government Hospital" /></label>
+          <label class="form-field" id="authJoinHospitalField" hidden>Select hospital
+            <select name="hospitalId">
+              <option value="">Select hospital...</option>
+            </select>
+          </label>
+          <label class="form-field" id="authStaffRoleField" hidden>Staff role
+            <select name="staffRole">
+              <option value="Doctor">Doctor</option>
+              <option value="Staff">Hospital Staff / Coordinator</option>
+            </select>
+          </label>
           <div class="form-row" id="authHospitalMetaRow" hidden>
             <label class="form-field" id="authHospitalTypeField">Hospital category<select name="hospitalType"><option value="private">Private / Multi-Specialty</option><option value="government">Government Hospital / CHC</option></select></label>
             <label class="form-field" id="authHospitalCityField">City (optional)<input name="city" maxlength="100" placeholder="e.g. Lucknow" /></label>
@@ -43,6 +60,7 @@
           <label class="form-field" id="authEmailField">Email address<input name="email" type="email" maxlength="150" autocomplete="email" placeholder="admin@hospital.org" /></label>
           <label class="form-field" id="authPhoneField"><span id="authPhoneLabel">Mobile number</span><input name="phone" type="tel" maxlength="20" autocomplete="tel" placeholder="9876543210" /></label>
           <label class="form-field" id="authPasswordField">Password<input name="password" type="password" required minlength="6" maxlength="200" autocomplete="current-password" placeholder="Minimum 6 characters" /></label>
+          <label class="form-field" id="authStaffPinField"><span id="authStaffPinLabel">Hospital Staff PIN</span><input name="staffPin" type="password" minlength="4" maxlength="20" autocomplete="off" placeholder="Secret PIN shared by your Hospital Founder" /><small class="field-hint" id="authStaffPinHint">Patients cannot log in here. Enter your hospital's Staff PIN.</small></label>
           <button class="button button-primary auth-submit" id="authSubmit" type="submit">Sign in</button>
         </form>
         <form id="otpForm" hidden>

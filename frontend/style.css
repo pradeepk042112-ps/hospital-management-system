@@ -1289,6 +1289,71 @@ tbody tr:hover { background: #f8fafc; }
   font-size: 11px;
   font-weight: 600;
 }
+.admin-badge-founder {
+  padding: 3px 8px;
+  border: 1px solid #bfdbfe;
+  border-radius: 4px;
+  color: #1d4ed8;
+  background: #eff6ff;
+  font-size: 11px;
+  font-weight: 600;
+}
+.admin-badge-revoked {
+  padding: 3px 8px;
+  border: 1px solid #fecaca;
+  border-radius: 4px;
+  color: #b91c1c;
+  background: #fef2f2;
+  font-size: 11px;
+  font-weight: 600;
+}
+.admin-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.button-danger {
+  border-color: #fecaca;
+  color: #b91c1c;
+  background: #fef2f2;
+}
+.button-danger:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.field-hint {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.pin-warning-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  background: #fffbeb;
+  color: #92400e;
+}
+.pin-warning-banner strong {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 2px;
+}
+.pin-warning-banner p {
+  margin: 0;
+  font-size: 13px;
+}
 
 /* Responsive */
 @media (max-width: 1050px) {
