@@ -3,110 +3,135 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#f5f8fc" />
+  <meta name="theme-color" content="#f2f4f7" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <title>CarePoint | Hospital Management</title>
-  <link rel="stylesheet" href="style.css?v=patient-public-20261207" />
-  <script src="script.js?v=patient-public-20261207" defer></script>
+  <title>CarePoint | Clinical &amp; Hospital Operations</title>
+  <link rel="stylesheet" href="style.css?v=ui-clinical-20261207" />
+  <script src="script.js?v=ui-clinical-20261207" defer></script>
 </head>
 <body>
   <main class="auth-screen" id="authScreen" aria-labelledby="authTitle">
     <section class="auth-card" hidden>
-      <a class="brand auth-brand" href="#" aria-label="CarePoint"><span class="brand-mark">CP</span><span>care<span class="brand-light">point</span><small>HOSPITAL MANAGEMENT</small></span></a>
-      <span class="eyebrow" id="authEyebrow">SECURE ADMIN ACCESS</span>
+      <a class="brand auth-brand" href="#" aria-label="CarePoint">
+        <span class="brand-mark" aria-hidden="true">+</span>
+        <span>CarePoint<small>CLINICAL RECORDS &amp; OPD</small></span>
+      </a>
+      <span class="eyebrow" id="authEyebrow">STAFF &amp; ADMIN PORTAL</span>
       <h1 id="authTitle">Admin sign in</h1>
-      <p class="auth-intro" id="authIntro">Sign in with your personal administrator account.</p>
+      <p class="auth-intro" id="authIntro">Sign in with your registered email or mobile number.</p>
       <p class="auth-message" id="authMessage" role="status" aria-live="polite" hidden></p>
       <form id="authForm">
         <label class="form-field" id="authNameField" hidden>Full name<input name="name" maxlength="100" autocomplete="name" placeholder="e.g. Dr. Rajesh Sharma" /></label>
         <label class="form-field" id="authHospitalField" hidden>Hospital name<input name="hospitalName" maxlength="150" placeholder="e.g. City Care Hospital" /></label>
-        <label class="form-field" id="authEmailField">Email address<input name="email" type="email" maxlength="150" autocomplete="email" placeholder="admin@example.com" /></label>
-        <label class="form-field" id="authPhoneField"><span id="authPhoneLabel">Mobile number</span><input name="phone" type="tel" maxlength="20" autocomplete="tel" placeholder="e.g. 9876543210" /></label>
-        <label class="form-field" id="authPasswordField">Password<input name="password" type="password" required minlength="6" maxlength="200" autocomplete="current-password" placeholder="Enter password (min 6 characters)" /></label>
+        <label class="form-field" id="authEmailField">Email address<input name="email" type="email" maxlength="150" autocomplete="email" placeholder="admin@hospital.org" /></label>
+        <label class="form-field" id="authPhoneField"><span id="authPhoneLabel">Mobile number</span><input name="phone" type="tel" maxlength="20" autocomplete="tel" placeholder="9876543210" /></label>
+        <label class="form-field" id="authPasswordField">Password<input name="password" type="password" required minlength="6" maxlength="200" autocomplete="current-password" placeholder="Minimum 6 characters" /></label>
         <button class="button button-primary auth-submit" id="authSubmit" type="submit">Sign in</button>
       </form>
       <form id="otpForm" hidden>
-        <p class="auth-intro" id="otpIntro">Enter the code sent to your phone.</p>
+        <p class="auth-intro" id="otpIntro">Enter the verification code sent to your phone.</p>
         <p class="auth-message" id="otpMessage" role="status" aria-live="polite" hidden></p>
         <label class="form-field"><span id="otpCodeLabel">SMS verification code</span><input name="code" type="text" required inputmode="numeric" pattern="[0-9]{4,10}" maxlength="10" autocomplete="one-time-code" placeholder="Enter OTP" /></label>
         <button class="button button-primary auth-submit" id="otpSubmit" type="submit">Verify and continue</button>
         <div class="otp-actions"><button class="auth-mode-toggle" id="otpResend" type="button">Resend code</button><button class="auth-mode-toggle" id="otpBack" type="button">Back to sign in</button></div>
       </form>
       <form id="resetForm" hidden>
-        <p class="auth-intro" id="resetIntro">Enter the verification code and set a new password.</p>
+        <p class="auth-intro" id="resetIntro">Enter the verification code and choose a new password.</p>
         <p class="auth-message" id="resetMessage" role="status" aria-live="polite" hidden></p>
         <label class="form-field"><span id="resetCodeLabel">SMS verification code</span><input name="code" type="text" required inputmode="numeric" pattern="[0-9]{4,10}" maxlength="10" autocomplete="one-time-code" placeholder="Enter OTP" /></label>
-        <label class="form-field">New password<input name="newPassword" type="password" required minlength="6" maxlength="200" autocomplete="new-password" placeholder="At least 6 characters" /></label>
+        <label class="form-field">New password<input name="newPassword" type="password" required minlength="10" maxlength="200" autocomplete="new-password" placeholder="At least 10 characters" /></label>
         <button class="button button-primary auth-submit" id="resetSubmit" type="submit">Reset password and sign in</button>
         <div class="otp-actions"><button class="auth-mode-toggle" id="resetResend" type="button">Resend code</button><button class="auth-mode-toggle" id="resetBack" type="button">Back to sign in</button></div>
       </form>
-      <div class="auth-links" style="display:flex; flex-direction:column; gap:4px; margin-top:12px; text-align:center;">
-        <button class="auth-mode-toggle" id="authRegisterToggle" type="button">New admin? Create an account</button>
-        <button class="auth-mode-toggle" id="authForgotToggle" type="button">Forgot / Reset password?</button>
-        <button class="auth-mode-toggle" id="publicBookingToggle" type="button">Patient? Find a hospital and book</button>
+      <div class="auth-links">
+        <button class="auth-mode-toggle" id="authRegisterToggle" type="button">Register new hospital admin</button>
+        <button class="auth-mode-toggle" id="authForgotToggle" type="button">Forgot password</button>
+        <button class="auth-mode-toggle" id="publicBookingToggle" type="button">Patient appointment desk</button>
         <button class="auth-mode-toggle" id="authModeToggle" type="button" hidden>Retry connection</button>
       </div>
-      <p class="auth-footnote">Hospital records are available only after admin sign in.</p>
+      <p class="auth-footnote">Restricted to authorized hospital staff. All sessions are logged.</p>
     </section>
+
     <section class="auth-card public-booking-card" id="publicBookingCard">
-      <a class="brand auth-brand" href="#" aria-label="CarePoint"><span class="brand-mark">CP</span><span>care<span class="brand-light">point</span><small>PATIENT APPOINTMENT BOOKING</small></span></a>
-      <span class="eyebrow">PUBLIC APPOINTMENT</span>
-      <h1>Choose a hospital</h1>
-      <p class="auth-intro">Select any registered hospital and book an appointment.</p>
+      <a class="brand auth-brand" href="#" aria-label="CarePoint">
+        <span class="brand-mark" aria-hidden="true">+</span>
+        <span>CarePoint<small>PATIENT APPOINTMENT DESK</small></span>
+      </a>
+      <span class="eyebrow">OPD &amp; EMERGENCY REGISTRATION</span>
+      <h1>Book a hospital visit</h1>
+      <p class="auth-intro">Select a registered hospital, service type, and consulting doctor.</p>
       <form id="publicBookingForm">
         <label class="form-field">Hospital<select name="hospitalId" required><option value="">Loading hospitals...</option></select></label>
-        <label class="form-field">Service type<select name="appointmentType" required><option value="appointment">Scheduled appointment</option><option value="emergency">Emergency / immediate care</option></select></label>
+        <label class="form-field">Service type<select name="appointmentType" required><option value="appointment">Scheduled OPD appointment</option><option value="emergency">Emergency / immediate care</option></select></label>
         <label class="form-field">Doctor<select name="doctorId" required><option value="">Select a hospital first</option></select></label>
-        <label class="form-field">Patient name<input name="patient" required maxlength="150" placeholder="Full patient name" /></label>
+        <label class="form-field">Patient full name<input name="patient" required maxlength="150" placeholder="Enter full name" /></label>
         <label class="form-field">Mobile number (optional)<input name="patientPhone" type="tel" maxlength="20" autocomplete="tel" placeholder="9876543210" /></label>
         <div class="form-row">
-          <label class="form-field">Date<input name="date" type="date" required /></label>
-          <label class="form-field">Time<input name="time" type="time" required /></label>
+          <label class="form-field">Preferred date<input name="date" type="date" required /></label>
+          <label class="form-field">Preferred time<input name="time" type="time" required /></label>
         </div>
         <p class="auth-message" id="publicBookingMessage" role="status" aria-live="polite" hidden></p>
-        <button class="button button-primary auth-submit" type="submit">Book appointment</button>
-        <button class="auth-mode-toggle public-back-button" id="publicBookingBack" type="button">Back to admin sign in</button>
+        <button class="button button-primary auth-submit" type="submit">Submit booking</button>
+        <button class="button button-quiet public-back-button" id="publicBookingBack" type="button">Hospital staff / admin login</button>
       </form>
     </section>
   </main>
 
   <div class="app-shell" hidden>
     <aside class="sidebar" id="sidebar">
-      <a class="brand" href="#dashboard" data-page="dashboard" aria-label="CarePoint home">
-        <span class="brand-mark">✚</span>
-        <span>care<span class="brand-light">point</span><small>HOSPITAL MANAGEMENT</small></span>
+      <a class="brand sidebar-brand" href="#dashboard" data-page="dashboard" aria-label="CarePoint home">
+        <span class="brand-mark" aria-hidden="true">+</span>
+        <span>CarePoint<small>HOSPITAL SYSTEM</small></span>
       </a>
 
-      <div class="nav-label">WORKSPACE</div>
+      <div class="nav-label">CLINICAL DESK</div>
       <nav class="main-nav" aria-label="Main navigation">
-        <button class="nav-link active" data-page="dashboard"><span class="nav-icon">▦</span>Dashboard</button>
-        <button class="nav-link" data-page="appointments"><span class="nav-icon">▣</span>Appointments <span class="nav-count">8</span></button>
-        <button class="nav-link" data-page="patients"><span class="nav-icon">♙</span>Patients</button>
-        <button class="nav-link" data-page="doctors"><span class="nav-icon">⚕</span>Doctors</button>
-        <button class="nav-link" data-page="departments"><span class="nav-icon">▤</span>Departments</button>
-        <button class="nav-link" data-page="billing"><span class="nav-icon">▧</span>Billing</button>
+        <button class="nav-link active" data-page="dashboard">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span>
+          Dashboard
+        </button>
+        <button class="nav-link" data-page="appointments">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
+          Appointments <span class="nav-count">0</span>
+        </button>
+        <button class="nav-link" data-page="patients">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+          Patients
+        </button>
+        <button class="nav-link" data-page="doctors">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3"/><path d="M8 15v1a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6v-4"/><circle cx="20" cy="10" r="2"/></svg></span>
+          Doctors
+        </button>
+        <button class="nav-link" data-page="departments">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/><path d="M9 18v.01"/></svg></span>
+          Departments
+        </button>
+        <button class="nav-link" data-page="billing">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg></span>
+          Billing
+        </button>
       </nav>
 
-      <div class="nav-label nav-label-spaced">PREFERENCES</div>
-      <nav class="main-nav" aria-label="Preferences">
-        <button class="nav-link" data-page="settings"><span class="nav-icon">⚙</span>Settings</button>
-        <button class="nav-link" data-page="help"><span class="nav-icon">?</span>Help &amp; support</button>
+      <div class="nav-label nav-label-spaced">ADMINISTRATION</div>
+      <nav class="main-nav" aria-label="Administration">
+        <button class="nav-link" data-page="settings">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+          Settings
+        </button>
+        <button class="nav-link" data-page="help">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
+          Help &amp; diagnostics
+        </button>
       </nav>
 
       <div class="sidebar-bottom">
-        <div class="help-card">
-          <span class="help-spark">✦</span>
-          <strong>Need a hand?</strong>
-          <p>Our support team is here for you.</p>
-          <button class="help-button" data-page="help">Contact support <span>→</span></button>
-        </div>
         <button class="profile-mini" type="button" aria-label="Signed in as Admin">
           <span class="avatar avatar-admin">AR</span>
           <span class="profile-copy"><strong>Admin User</strong><small>Administrator</small></span>
-          <span class="profile-more">···</span>
+          <span class="profile-more" aria-hidden="true">•••</span>
         </button>
       </div>
     </aside>
@@ -114,34 +139,39 @@
     <main class="main-area">
       <header class="topbar">
         <button class="menu-toggle" id="menuToggle" aria-label="Open navigation">☰</button>
-        <div class="page-heading"><span class="eyebrow">CAREPOINT HOSPITAL</span><h1 id="pageTitle">Dashboard</h1></div>
+        <div class="page-heading"><span class="eyebrow" id="hospitalEyebrow">CAREPOINT HOSPITAL</span><h1 id="pageTitle">Dashboard</h1></div>
         <div class="topbar-actions">
           <div class="global-search" id="globalSearchBox">
-            <button class="global-search-toggle" id="searchToggle" type="button" aria-label="Open search" aria-expanded="false"><span aria-hidden="true">⌕</span></button>
-            <input id="globalSearch" type="search" placeholder="Search anything..." aria-label="Search anything" aria-controls="searchResults" aria-autocomplete="list" />
+            <button class="global-search-toggle" id="searchToggle" type="button" aria-label="Open search" aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            </button>
+            <input id="globalSearch" type="search" placeholder="Search patients, doctors, IDs..." aria-label="Search records" aria-controls="searchResults" aria-autocomplete="list" />
             <kbd>Ctrl K</kbd>
             <div class="search-results" id="searchResults" role="listbox" aria-label="Search results" hidden></div>
           </div>
-          <button class="icon-button notification-button" id="notificationButton" aria-label="Notifications">♧<i></i></button>
+          <button class="icon-button notification-button" id="notificationButton" aria-label="Notifications">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <i></i>
+          </button>
           <span class="topbar-divider"></span>
-          <button class="top-profile" type="button"><span class="avatar avatar-admin">AR</span><span><strong>Admin User</strong><small>Administrator</small></span><b>⌄</b></button>
+          <button class="top-profile" type="button"><span class="avatar avatar-admin">AR</span><span><strong>Admin User</strong><small>Administrator</small></span><b>▾</b></button>
         </div>
       </header>
 
       <section class="page-content" id="pageContent" aria-live="polite"></section>
-      <footer class="footer"><span>© 2026 CarePoint Hospital</span><span>Made with care <b>♥</b></span></footer>
+      <footer class="footer"><span>© 2026 CarePoint Hospital System</span><span>OPD &amp; Patient Management Console</span></footer>
     </main>
   </div>
 
   <div class="modal-backdrop" id="appointmentModal" aria-hidden="true">
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <div class="modal-header"><div><span class="eyebrow">APPOINTMENT</span><h2 id="modalTitle">Book an appointment</h2></div><button class="modal-close" id="closeModal" aria-label="Close">×</button></div>
-      <p class="modal-intro">Enter the details below to add a new appointment.</p>
+      <p class="modal-intro">Enter patient and doctor details to record a visit.</p>
       <form id="appointmentForm">
         <label class="form-field">Patient name<input name="patient" required placeholder="e.g. Aanya Sharma" /></label>
         <label class="form-field">Patient mobile for SMS (optional)<input name="patientPhone" type="tel" maxlength="20" autocomplete="tel" placeholder="9876543210 or +919876543210" title="Enter a 10-digit Indian mobile or include your country code." /></label>
         <label class="form-field">Booking type<select name="appointmentType" required><option value="appointment">Scheduled appointment</option><option value="emergency">Emergency / immediate care</option></select></label>
-        <label class="check-field"><input name="smsConsent" type="checkbox" /><span>Patient has agreed to receive an appointment confirmation SMS and a reminder 24 hours before.</span></label>
+        <label class="check-field"><input name="smsConsent" type="checkbox" /><span>Patient consented to appointment confirmation SMS and 24-hour reminder.</span></label>
         <div class="form-row">
           <label class="form-field">Department<select name="department" required><option value="">Loading departments...</option></select></label>
           <label class="form-field">Doctor<select name="doctor" required><option value="">Loading doctors...</option></select></label>
@@ -150,14 +180,14 @@
           <label class="form-field">Date<input name="date" type="date" required /></label>
           <label class="form-field">Time<input name="time" type="time" required /></label>
         </div>
-        <div class="modal-actions"><button class="button button-quiet" type="button" id="cancelModal">Cancel</button><button class="button button-primary" type="submit">Confirm appointment <span>→</span></button></div>
+        <div class="modal-actions"><button class="button button-quiet" type="button" id="cancelModal">Cancel</button><button class="button button-primary" type="submit">Confirm booking</button></div>
       </form>
     </section>
   </div>
   <div class="modal-backdrop" id="patientModal" aria-hidden="true">
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="patientModalTitle">
-      <div class="modal-header"><div><span class="eyebrow">PATIENT</span><h2 id="patientModalTitle">Add a patient</h2></div><button class="modal-close" id="patientCloseModal" type="button" aria-label="Close">×</button></div>
-      <p class="modal-intro">Save reported case details, assign a doctor, and write the instructions to print for the patient.</p>
+      <div class="modal-header"><div><span class="eyebrow">PATIENT</span><h2 id="patientModalTitle">Register patient</h2></div><button class="modal-close" id="patientCloseModal" type="button" aria-label="Close">×</button></div>
+      <p class="modal-intro">Record patient details, assign a doctor, and prepare visit instructions.</p>
       <form id="patientForm">
         <label class="form-field">Patient name<input name="name" required maxlength="100" autocomplete="name" placeholder="e.g. Aanya Sharma" /></label>
         <div class="form-row">
@@ -165,11 +195,11 @@
           <label class="form-field">Gender<select name="gender" required><option value="">Select gender</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></select></label>
         </div>
         <label class="form-field">Phone (optional)<input name="phone" type="tel" maxlength="20" autocomplete="tel" placeholder="Phone number" /></label>
-        <label class="form-field">Reported illness, diagnosis or symptoms<textarea name="conditionDetails" rows="3" maxlength="5000" placeholder="Enter patient-reported symptoms or a clinician-confirmed diagnosis."></textarea></label>
-        <label class="form-field">Doctor for the patient<select name="assignedDoctorId" required><option value="">Select doctor</option></select></label>
-        <label class="form-field">Message for the patient<textarea name="patientMessage" rows="3" maxlength="5000" placeholder="Tell the patient which doctor to contact and what appointment to book."></textarea></label>
-        <label class="form-field">Private case handoff for the doctor<textarea name="doctorInstructions" rows="3" maxlength="5000" placeholder="Relevant case details for the assigned doctor."></textarea></label>
-        <div class="modal-actions"><button class="button button-quiet" type="button" id="patientCancelModal">Cancel</button><button class="button button-primary" type="submit">Save patient <span>→</span></button></div>
+        <label class="form-field">Reported illness, diagnosis or symptoms<textarea name="conditionDetails" rows="3" maxlength="5000" placeholder="Enter reported symptoms or diagnosis."></textarea></label>
+        <label class="form-field">Assigned doctor<select name="assignedDoctorId" required><option value="">Select doctor</option></select></label>
+        <label class="form-field">Instructions for patient<textarea name="patientMessage" rows="3" maxlength="5000" placeholder="Notes to share with the patient."></textarea></label>
+        <label class="form-field">Internal doctor handoff note<textarea name="doctorInstructions" rows="3" maxlength="5000" placeholder="Internal clinical notes for the assigned doctor."></textarea></label>
+        <div class="modal-actions"><button class="button button-quiet" type="button" id="patientCancelModal">Cancel</button><button class="button button-primary" type="submit">Save patient</button></div>
       </form>
     </section>
   </div>
@@ -179,7 +209,7 @@
       <p class="modal-intro" id="dataModalIntro"></p>
       <form id="dataForm">
         <div id="dataModalFields"></div>
-        <div class="modal-actions"><button class="button button-quiet" type="button" id="dataModalCancel">Cancel</button><button class="button button-primary" type="submit" id="dataModalSubmit">Save record <span>→</span></button></div>
+        <div class="modal-actions"><button class="button button-quiet" type="button" id="dataModalCancel">Cancel</button><button class="button button-primary" type="submit" id="dataModalSubmit">Save record</button></div>
       </form>
     </section>
   </div>
@@ -191,21 +221,21 @@
   </div>
   <div class="modal-backdrop" id="notificationModal" aria-hidden="true">
     <section class="modal detail-modal" role="dialog" aria-modal="true" aria-labelledby="notificationModalTitle">
-      <div class="modal-header"><div><span class="eyebrow">UPDATES</span><h2 id="notificationModalTitle">Notifications</h2></div><button class="modal-close" id="notificationModalClose" type="button" aria-label="Close notifications">×</button></div>
+      <div class="modal-header"><div><span class="eyebrow">PENDING QUEUE</span><h2 id="notificationModalTitle">Notifications</h2></div><button class="modal-close" id="notificationModalClose" type="button" aria-label="Close notifications">×</button></div>
       <div id="notificationList"></div>
     </section>
   </div>
   <div class="modal-backdrop" id="profileModal" aria-hidden="true">
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
       <div class="modal-header"><div><span class="eyebrow">ACCOUNT</span><h2 id="profileModalTitle">Admin profile</h2></div><button class="modal-close" id="profileModalClose" type="button" aria-label="Close profile">×</button></div>
-      <p class="modal-intro">Your admin profile is saved to the hospital database.</p>
+      <p class="modal-intro">Profile changes apply to your administrator record in this hospital.</p>
       <form id="profileForm">
         <label class="form-field">Display name<input name="name" required maxlength="100" autocomplete="name" /></label>
-        <label class="form-field">Email<input name="email" type="email" required maxlength="150" autocomplete="email" placeholder="admin@example.com" /></label>
+        <label class="form-field">Email<input name="email" type="email" required maxlength="150" autocomplete="email" placeholder="admin@hospital.org" /></label>
         <label class="form-field">Verified mobile number<input name="phone" type="tel" readonly /></label>
         <label class="form-field">Role<input name="role" readonly /></label>
         <div class="modal-actions"><button class="button button-quiet" type="button" id="logoutButton">Sign out</button></div>
-        <div class="modal-actions"><button class="button button-quiet" type="button" id="profileModalCancel">Cancel</button><button class="button button-primary" type="submit">Save profile <span>→</span></button></div>
+        <div class="modal-actions"><button class="button button-quiet" type="button" id="profileModalCancel">Cancel</button><button class="button button-primary" type="submit">Save profile</button></div>
       </form>
     </section>
   </div>

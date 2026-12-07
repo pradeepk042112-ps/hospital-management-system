@@ -178,6 +178,13 @@ function statusBadge(status) {
   return `<span class="status ${safe(statusClass)}">${safe(status)}</span>`;
 }
 
+function departmentBadgeCode(name, icon) {
+  const legacyGlyphs = new Set(['♡', '⌁', '✚', '♧', '◉', '＋', 'ï¼‹', '+']);
+  if (icon && !legacyGlyphs.has(icon.trim())) return icon.trim().slice(0, 3).toUpperCase();
+  const words = String(name || 'DP').trim().split(/\s+/);
+  return (words.length > 1 ? `${words[0][0] || ''}${words[1][0] || ''}` : String(name || 'DP').slice(0, 2)).toUpperCase();
+}
+
 function appointmentRows(items) {
   if (!items.length) {
     const emptyMessage = searchTerm.trim() ? 'No appointments match your search.' : 'No appointments found yet.';
@@ -186,7 +193,7 @@ function appointmentRows(items) {
   }
   return items.map((item) => `<tr>
     <td>${personCell(item.patient, item.id, item.initials || initialsFor(item.patient), item.color || 'mint')}</td>
-    <td>${safe(item.doctor)}</td><td>${safe(item.department)}</td><td>${formatDate(item.date)}</td><td>${formatTime(item.time)}</td><td>${statusBadge(item.status)}</td>
+    <td>${safe(item.doctor)}${item.appointmentType === 'emergency' ? '<span class="tag-emergency">Emergency</span>' : ''}</td><td>${safe(item.department)}</td><td>${formatDate(item.date)}</td><td>${formatTime(item.time)}</td><td>${statusBadge(item.status)}</td>
     <td><button class="text-button" data-action="appointment-details" data-name="${safe(item.id)}" aria-label="Appointment details for ${safe(item.patient)}">Details</button></td>
   </tr>`).join('');
 }
@@ -203,13 +210,14 @@ function dashboardView() {
   const monthlyRevenue = invoices
     .filter((invoice) => invoice.status === 'Paid' && invoice.month === todayISO.slice(0, 7))
     .reduce((total, invoice) => total + Number(invoice.amount || 0), 0);
+  const hospitalLabel = adminProfile?.hospitalName || 'CarePoint Hospital';
   const topDoctors = [...doctors].sort((first, second) => second.patients - first.patients).slice(0, 3);
   const doctorsMarkup = doctorsLoading
     ? '<div class="empty-state">Loading doctors...</div>'
     : doctorsError
       ? `<div class="empty-state">${safe(doctorsError)}</div>`
       : topDoctors.length
-        ? topDoctors.map((doctor) => `<div class="doctor-row">${avatar(doctor.initials, doctor.color)}<span class="doctor-info"><strong>${safe(doctor.name)}</strong><small>${safe(doctor.department)}</small></span><span class="availability ${doctor.status === 'Available' ? '' : 'busy'}">${doctor.status === 'Available' ? '● Available' : '● Busy'}</span></div>`).join('')
+        ? topDoctors.map((doctor) => `<div class="doctor-row">${avatar(doctor.initials, doctor.color)}<span class="doctor-info"><strong>${safe(doctor.name)}</strong><small>${safe(doctor.department)}</small></span><span class="availability ${doctor.status === 'Available' ? '' : 'busy'}">${doctor.status === 'Available' ? 'Available' : 'Busy'}</span></div>`).join('')
         : '<div class="empty-state">No doctors found.</div>';
   const todaySchedule = appointments
     .filter((item) => item.date === todayISO)
@@ -221,21 +229,21 @@ function dashboardView() {
       : todaySchedule.length
         ? todaySchedule.map((item) => `<div class="schedule-item"><span class="schedule-time">${formatTime(item.time)}</span><span class="schedule-line"></span><span class="schedule-detail"><strong>${safe(item.patient)}</strong><small>${safe(item.doctor)} · ${safe(item.department)}</small></span></div>`).join('')
         : '<p class="empty-state">No appointments scheduled for today.</p>';
-  return `<div class="welcome-row"><div><h2>Good morning, Admin <span>☀️</span></h2><p>Here’s what’s happening at <strong>CarePoint Hospital</strong> today.</p></div><button class="button button-primary" data-action="new-appointment"><span>＋</span> New appointment</button></div>
+  return `<div class="welcome-row"><div><h2>Front Desk Overview</h2><p>Active facility: <strong>${safe(hospitalLabel)}</strong> · ${formatDate(todayISO)}</p></div><button class="button button-primary" data-action="new-appointment"><span>+</span> New appointment</button></div>
     <div class="stat-grid">
-      <article class="stat-card"><div class="stat-top">Total patients <span class="stat-icon teal">♙</span></div><div class="stat-value">${patientsLoading ? '—' : patientsError ? 'Unavailable' : patients.length.toLocaleString('en-IN')}</div><div class="stat-note">${patientsError ? safe(patientsError) : 'Registered patients'}</div></article>
-      <article class="stat-card"><div class="stat-top">Appointments today <span class="stat-icon blue">▣</span></div><div class="stat-value">${todayAppointments}</div><div class="stat-note">${confirmed} confirmed in this list</div></article>
-      <article class="stat-card"><div class="stat-top">Available doctors <span class="stat-icon orange">⚕</span></div><div class="stat-value">${doctorsLoading ? '—' : doctorsError ? 'Unavailable' : `${availableDoctors} <span class="stat-change">of ${doctors.length}</span>`}</div><div class="stat-note">Across all departments</div></article>
+      <article class="stat-card"><div class="stat-top">Total patients <span class="stat-icon teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span></div><div class="stat-value">${patientsLoading ? '—' : patientsError ? 'Unavailable' : patients.length.toLocaleString('en-IN')}</div><div class="stat-note">${patientsError ? safe(patientsError) : 'Registered records'}</div></article>
+      <article class="stat-card"><div class="stat-top">Appointments today <span class="stat-icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span></div><div class="stat-value">${todayAppointments}</div><div class="stat-note">${confirmed} confirmed total</div></article>
+      <article class="stat-card"><div class="stat-top">Available doctors <span class="stat-icon orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span></div><div class="stat-value">${doctorsLoading ? '—' : doctorsError ? 'Unavailable' : `${availableDoctors} <span class="stat-change">of ${doctors.length}</span>`}</div><div class="stat-note">On duty across departments</div></article>
       <article class="stat-card"><div class="stat-top">Monthly revenue <span class="stat-icon purple">₹</span></div><div class="stat-value">${invoicesLoading ? '—' : invoicesError ? 'Unavailable' : formatCurrency(monthlyRevenue)}</div><div class="stat-note">Paid invoices this month</div></article>
     </div>
-    <div class="content-grid"><section class="panel"><div class="panel-header"><div><h3>Recent appointments</h3><p>Track your latest patient visits</p></div><button class="text-button" data-page="appointments">View all →</button></div>${appointmentsTable(appointments, true)}<div class="table-footer"><span>Showing ${Math.min(5, appointments.length)} of ${appointments.length} appointments</span><button data-page="appointments">See all appointments</button></div></section>
-      <div class="side-stack"><section class="panel schedule-panel"><div class="panel-header"><div><h3>Today’s schedule</h3><p>Your next appointments</p></div><span class="schedule-date">${formatDate(todayISO)}</span></div><div class="schedule-list">${scheduleMarkup}</div></section>
-      <section class="panel doctor-panel"><div class="panel-header"><div><h3>Top doctors</h3><p>Doctors on duty today</p></div><button class="text-button" data-page="doctors">View all →</button></div><div class="doctor-list">${doctorsMarkup}</div></section></div></div>`;
+    <div class="content-grid"><section class="panel"><div class="panel-header"><div><h3>Recent appointments</h3><p>Latest OPD and emergency bookings</p></div><button class="text-button" data-page="appointments">View all</button></div>${appointmentsTable(appointments, true)}<div class="table-footer"><span>Showing ${Math.min(5, appointments.length)} of ${appointments.length} appointments</span><button data-page="appointments">See all appointments</button></div></section>
+      <div class="side-stack"><section class="panel schedule-panel"><div class="panel-header"><div><h3>Today’s queue</h3><p>Scheduled visits</p></div><span class="schedule-date">${formatDate(todayISO)}</span></div><div class="schedule-list">${scheduleMarkup}</div></section>
+      <section class="panel doctor-panel"><div class="panel-header"><div><h3>Consulting doctors</h3><p>Current roster</p></div><button class="text-button" data-page="doctors">View all</button></div><div class="doctor-list">${doctorsMarkup}</div></section></div></div>`;
 }
 
 function appointmentsView() {
-  const filtered = filterItems(appointments, ['patient', 'doctor', 'department', 'status', 'id']);
-  return `<div class="section-toolbar"><div><h2>Appointments</h2><p>Manage patient visits and booking status.</p></div><button class="button button-primary" data-action="new-appointment"><span>＋</span> New appointment</button></div><section class="panel table-panel"><div class="panel-header"><div><h3>All appointments</h3><p>${appointments.length} appointments in your schedule</p></div><label class="table-search"><span>⌕</span><input class="page-search" type="search" placeholder="Search appointments" value="${safe(searchTerm)}" aria-label="Search appointments" /></label></div><div id="appointmentsTable">${appointmentsTable(filtered)}</div></section>`;
+  const filtered = filterItems(appointments, ['patient', 'doctor', 'department', 'status', 'id', 'appointmentType']);
+  return `<div class="section-toolbar"><div><h2>Appointments</h2><p>Manage OPD schedule, emergency bookings, and visit status.</p></div><button class="button button-primary" data-action="new-appointment"><span>+</span> New appointment</button></div><section class="panel table-panel"><div class="panel-header"><div><h3>All appointments</h3><p>${appointments.length} total records</p></div><label class="table-search"><span>Search</span><input class="page-search" type="search" placeholder="Search appointments" value="${safe(searchTerm)}" aria-label="Search appointments" /></label></div><div id="appointmentsTable">${appointmentsTable(filtered)}</div></section>`;
 }
 
 function patientsView() {
@@ -265,9 +273,15 @@ function doctorsView() {
     : doctorsError
       ? `<div class="panel empty-state">${safe(doctorsError)}</div>`
       : filtered.length
-        ? filtered.map((doctor) => `<article class="doctor-card doctor-card-interactive"><button type="button" class="card-hit-area" data-action="doctor-details" data-name="${safe(doctor.name)}" aria-label="View details for ${safe(doctor.name)}"></button><div class="doctor-card-head">${avatar(doctor.initials, doctor.color)}<div><h3>${safe(doctor.name)}</h3><p>${safe(doctor.department)}</p></div></div><div class="doctor-card-meta"><span>Experience <strong>${safe(doctor.experience)}</strong></span><span>${safe(doctor.patients)} patient visits</span><span class="availability ${doctor.status === 'Available' ? '' : 'busy'}">${safe(doctor.status)}</span></div></article>`).join('')
+        ? filtered.map((doctor) => {
+          const isEmergency = doctor.serviceType === 'emergency';
+          const serviceTag = isEmergency
+            ? '<span class="tag-emergency">Emergency</span>'
+            : '<span class="tag-opd">OPD Appointment</span>';
+          return `<article class="doctor-card doctor-card-interactive"><button type="button" class="card-hit-area" data-action="doctor-details" data-name="${safe(doctor.name)}" aria-label="View details for ${safe(doctor.name)}"></button><div class="doctor-card-head">${avatar(doctor.initials, doctor.color)}<div><h3>${safe(doctor.name)}</h3><p>${safe(doctor.department)}</p></div></div><div class="doctor-card-tags">${serviceTag}<span class="tag-opd">Fee ${formatCurrency(doctor.consultationFee ?? 0)}</span></div><div class="doctor-card-meta"><span>Experience <strong>${safe(doctor.experience || 'N/A')}</strong></span><span>${safe(doctor.patients)} visits</span><span class="availability ${doctor.status === 'Available' ? '' : 'busy'}">${safe(doctor.status)}</span></div></article>`;
+        }).join('')
         : '<div class="panel empty-state">No doctors match your search.</div>';
-  return `<div class="section-toolbar"><div><h2>Doctors</h2><p>Meet the specialists caring for your patients.</p></div><button class="button button-primary" data-action="add-doctor"><span>＋</span> Add doctor</button></div><div class="doctor-grid">${content}</div>`;
+  return `<div class="section-toolbar"><div><h2>Doctors</h2><p>Clinical staff directory, consultation fees, and availability.</p></div><button class="button button-primary" data-action="add-doctor"><span>+</span> Add doctor</button></div><div class="doctor-grid">${content}</div>`;
 }
 
 function departmentsView() {
@@ -276,8 +290,8 @@ function departmentsView() {
     ? '<div class="panel empty-state">Loading departments...</div>'
     : departmentsError
       ? `<div class="panel empty-state">${safe(departmentsError)}</div>`
-      : filtered.map((department) => `<article class="simple-card simple-card-interactive"><button type="button" class="card-hit-area" data-action="department-details" data-name="${safe(department.name)}" aria-label="View details for ${safe(department.name)}"></button><span class="stat-icon ${safe(department.color)}">${safe(department.icon)}</span><h3>${safe(department.name)}</h3><p>${safe(department.description)}</p><div class="doctor-card-meta"><span><strong>${safe(department.doctors)}</strong> doctors</span><span><strong>${safe(department.patients)}</strong> patients</span></div></article>`).join('') || '<div class="panel empty-state">No departments match your search.</div>';
-  return `<div class="section-toolbar"><div><h2>Departments</h2><p>Explore care teams and services across the hospital.</p></div><button class="button button-primary" data-action="add-department"><span>＋</span> Add department</button></div><div class="simple-grid">${content}</div>`;
+      : filtered.map((department) => `<article class="simple-card simple-card-interactive"><button type="button" class="card-hit-area" data-action="department-details" data-name="${safe(department.name)}" aria-label="View details for ${safe(department.name)}"></button><span class="dept-code">${safe(departmentBadgeCode(department.name, department.icon))}</span><h3>${safe(department.name)}</h3><p>${safe(department.description)}</p><div class="doctor-card-meta"><span><strong>${safe(department.doctors)}</strong> doctors</span><span><strong>${safe(department.patients)}</strong> patients</span></div></article>`).join('') || '<div class="panel empty-state">No departments match your search.</div>';
+  return `<div class="section-toolbar"><div><h2>Departments</h2><p>Hospital clinical units and active services.</p></div><button class="button button-primary" data-action="add-department"><span>+</span> Add department</button></div><div class="simple-grid">${content}</div>`;
 }
 
 function billingView() {
@@ -287,9 +301,9 @@ function billingView() {
     : invoicesError
       ? `<tr><td colspan="6"><div class="empty-state">${safe(invoicesError)}</div></td></tr>`
       : filtered.length
-        ? filtered.map((bill) => `<tr><td>${safe(bill.id)}</td><td>${safe(bill.patient)}</td><td>${safe(bill.service)}</td><td><strong>${formatCurrency(bill.amount)}</strong></td><td>${statusBadge(bill.status)}</td><td><button class="text-button" data-action="invoice-view" data-name="${safe(bill.id)}">View →</button></td></tr>`).join('')
+        ? filtered.map((bill) => `<tr><td>${safe(bill.id)}</td><td>${safe(bill.patient)}</td><td>${safe(bill.service)}</td><td><strong>${formatCurrency(bill.amount)}</strong></td><td>${statusBadge(bill.status)}</td><td><button class="text-button" data-action="invoice-view" data-name="${safe(bill.id)}">View</button></td></tr>`).join('')
         : '<tr><td colspan="6"><div class="empty-state">No invoices match your search.</div></td></tr>';
-  return `<div class="section-toolbar"><div><h2>Billing</h2><p>Review invoices and payment status.</p></div><button class="button button-primary" data-action="new-invoice"><span>＋</span> Create invoice</button></div><section class="panel table-panel"><div class="panel-header"><div><h3>Recent invoices</h3><p>${invoices.length} invoices stored in the hospital database</p></div><label class="table-search"><span>⌕</span><input class="page-search" type="search" placeholder="Search invoices" value="${safe(searchTerm)}" aria-label="Search invoices" /></label></div><div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Patient</th><th>Service</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+  return `<div class="section-toolbar"><div><h2>Billing</h2><p>Review patient invoices and payment status.</p></div><button class="button button-primary" data-action="new-invoice"><span>+</span> Create invoice</button></div><section class="panel table-panel"><div class="panel-header"><div><h3>Invoices</h3><p>${invoices.length} billing records</p></div><label class="table-search"><span>Search</span><input class="page-search" type="search" placeholder="Search invoices" value="${safe(searchTerm)}" aria-label="Search invoices" /></label></div><div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Patient</th><th>Service</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
 function settingsView() {
@@ -422,7 +436,7 @@ function render() {
     if (!adminAccountsLoaded) loadAdmins();
   }
   const welcomeHeading = pageContent.querySelector('.welcome-row h2');
-  if (welcomeHeading?.firstChild) welcomeHeading.firstChild.textContent = `Good morning, ${adminProfile.name} `;
+  if (welcomeHeading) welcomeHeading.textContent = `Front Desk — ${adminProfile?.name || 'Admin'}`;
   const statsPages = ['patients', 'appointments', 'doctors', 'billing'];
   pageContent.querySelectorAll('.stat-card').forEach((card, index) => {
     card.dataset.page = statsPages[index];
@@ -436,7 +450,7 @@ function render() {
   });
   if (currentPage === 'patients') {
     const header = pageContent.querySelector('thead tr');
-    const filteredPatients = filterItems(patients, ['id', 'name', 'phone', 'gender']);
+    const filteredPatients = filterItems(patients, ['id', 'name', 'phone', 'gender', 'conditionDetails', 'assignedDoctor']);
     const patientRows = pageContent.querySelectorAll('tbody tr');
     if (header && filteredPatients.length) {
       const actionHeader = document.createElement('th');
@@ -987,6 +1001,8 @@ function writeLocalObject(key, value) {
 function applyProfile() {
   const name = adminProfile.name || 'Admin User';
   const role = adminProfile.role || 'Administrator';
+  const hospitalEyebrow = document.getElementById('hospitalEyebrow');
+  if (hospitalEyebrow) hospitalEyebrow.textContent = (adminProfile.hospitalName || 'CarePoint Hospital').toUpperCase();
   document.querySelectorAll('.profile-copy strong, .top-profile strong').forEach((element) => { element.textContent = name; });
   document.querySelectorAll('.profile-copy small, .top-profile small').forEach((element) => { element.textContent = role; });
   document.querySelectorAll('.avatar-admin').forEach((element) => { element.textContent = initialsFor(name); });
@@ -1461,10 +1477,25 @@ const appointmentSmsConsent = appointmentForm.elements.smsConsent;
 function updateAppointmentSmsRequirement() {
   appointmentPatientPhone.required = appointmentSmsConsent.checked;
 }
+function updateAppointmentTypeFields() {
+  const emergency = appointmentForm.elements.appointmentType?.value === 'emergency';
+  if (appointmentForm.elements.date?.parentElement) {
+    appointmentForm.elements.date.parentElement.hidden = emergency;
+    appointmentForm.elements.date.required = !emergency;
+  }
+  if (appointmentForm.elements.time?.parentElement) {
+    appointmentForm.elements.time.parentElement.hidden = emergency;
+    appointmentForm.elements.time.required = !emergency;
+  }
+}
 appointmentSmsConsent.addEventListener('change', updateAppointmentSmsRequirement);
 updateAppointmentSmsRequirement();
 appointmentForm.elements.department.addEventListener('change', updateDoctorOptions);
-appointmentForm.elements.appointmentType.addEventListener('change', updateDoctorOptions);
+appointmentForm.elements.appointmentType.addEventListener('change', () => {
+  updateAppointmentTypeFields();
+  updateDoctorOptions();
+});
+updateAppointmentTypeFields();
 updateDoctorOptions();
 
 appointmentForm.addEventListener('submit', async (event) => {
@@ -1492,6 +1523,7 @@ appointmentForm.addEventListener('submit', async (event) => {
     appointmentsError = '';
     event.currentTarget.reset();
     updateAppointmentSmsRequirement();
+    updateAppointmentTypeFields();
     updateDoctorOptions();
     closeModal();
     currentPage = 'appointments';
