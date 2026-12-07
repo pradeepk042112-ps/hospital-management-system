@@ -241,12 +241,13 @@ function appointmentsTable(items, compact = false) {
 function dashboardView() {
   const confirmed = appointments.filter((item) => item.status === 'Confirmed').length;
   const todayAppointments = appointments.filter((item) => item.date === todayISO).length;
-  const availableDoctors = doctors.filter((doctor) => doctor.status === 'Available').length;
+  const activeDoctors = doctors.filter((doctor) => doctor.employmentStatus !== 'departed');
+  const availableDoctors = activeDoctors.filter((doctor) => doctor.status === 'Available').length;
   const monthlyRevenue = invoices
     .filter((invoice) => invoice.status === 'Paid' && invoice.month === todayISO.slice(0, 7))
     .reduce((total, invoice) => total + Number(invoice.amount || 0), 0);
   const hospitalLabel = adminProfile?.hospitalName || 'Metro Multi-Specialty Hospital';
-  const topDoctors = [...doctors].sort((first, second) => second.patients - first.patients).slice(0, 3);
+  const topDoctors = [...activeDoctors].sort((first, second) => second.patients - first.patients).slice(0, 3);
   const doctorsMarkup = doctorsLoading
     ? '<div class="empty-state">Loading doctors...</div>'
     : doctorsError
@@ -272,7 +273,7 @@ function dashboardView() {
     <div class="stat-grid">
       <article class="stat-card"><div class="stat-top">Total patients <span class="stat-icon teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span></div><div class="stat-value">${patientsLoading ? '—' : patientsError ? 'Unavailable' : patients.length.toLocaleString('en-IN')}</div><div class="stat-note">${patientsError ? safe(patientsError) : 'Registered records'}</div></article>
       <article class="stat-card"><div class="stat-top">Appointments today <span class="stat-icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span></div><div class="stat-value">${todayAppointments}</div><div class="stat-note">${confirmed} confirmed total</div></article>
-      <article class="stat-card"><div class="stat-top">Available doctors <span class="stat-icon orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span></div><div class="stat-value">${doctorsLoading ? '—' : doctorsError ? 'Unavailable' : `${availableDoctors} <span class="stat-change">of ${doctors.length}</span>`}</div><div class="stat-note">On duty across departments</div></article>
+      <article class="stat-card"><div class="stat-top">Available doctors <span class="stat-icon orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span></div><div class="stat-value">${doctorsLoading ? '—' : doctorsError ? 'Unavailable' : `${availableDoctors} <span class="stat-change">of ${activeDoctors.length}</span>`}</div><div class="stat-note">Active on duty across departments</div></article>
       <article class="stat-card"><div class="stat-top">Monthly revenue <span class="stat-icon purple">₹</span></div><div class="stat-value">${invoicesLoading ? '—' : invoicesError ? 'Unavailable' : formatCurrency(monthlyRevenue)}</div><div class="stat-note">Paid invoices this month</div></article>
     </div>
     <div class="content-grid"><section class="panel"><div class="panel-header"><div><h3>Recent appointments</h3><p>Latest OPD and emergency bookings</p></div><button class="text-button" data-page="appointments">View all</button></div>${appointmentsTable(appointments, true)}<div class="table-footer"><span>Showing ${Math.min(5, appointments.length)} of ${appointments.length} appointments</span><button data-page="appointments">See all appointments</button></div></section>
@@ -304,23 +305,32 @@ function patientsView() {
   return `<div class="section-toolbar"><div><h2>Patients</h2><p>Patient cases, doctor assignments and admin instructions.</p></div><button class="button button-primary" data-action="new-patient"><span>+</span> Add patient</button></div><section class="panel table-panel"><div class="panel-header"><div><h3>Patient directory</h3><p>${patients.length} registered patients</p></div><label class="table-search"><span>Search</span><input class="page-search" type="search" placeholder="Search patients" value="${safe(searchTerm)}" aria-label="Search patients" /></label></div><div class="table-wrap"><table><thead><tr><th>Patient</th><th>Age</th><th>Gender</th><th>Phone</th><th>Assigned doctor</th><th>Reported illness / symptoms</th><th>Case</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 function doctorsView() {
-  const filtered = filterItems(doctors, ['name', 'department', 'status'])
+  const filtered = filterItems(doctors, ['name', 'department', 'status', 'leftReason'])
     .filter((doctor) => selectedDoctorDepartment === 'all' || doctor.department === selectedDoctorDepartment)
-    .filter((doctor) => selectedDoctorStatus === 'all' || doctor.status === selectedDoctorStatus);
+    .filter((doctor) => {
+      if (selectedDoctorStatus === 'all') return true;
+      if (selectedDoctorStatus === 'departed') return doctor.employmentStatus === 'departed';
+      return doctor.employmentStatus !== 'departed' && doctor.status === selectedDoctorStatus;
+    });
   const content = doctorsLoading
     ? '<div class="panel empty-state">Loading doctors...</div>'
     : doctorsError
       ? `<div class="panel empty-state">${safe(doctorsError)}</div>`
       : filtered.length
         ? filtered.map((doctor) => {
+          const isDeparted = doctor.employmentStatus === 'departed';
           const isEmergency = doctor.serviceType === 'emergency';
           const serviceTag = isEmergency
             ? '<span class="tag-emergency">Emergency</span>'
             : '<span class="tag-opd">OPD Appointment</span>';
-          return `<article class="doctor-card doctor-card-interactive"><button type="button" class="card-hit-area" data-action="doctor-details" data-name="${safe(doctor.name)}" aria-label="View details for ${safe(doctor.name)}"></button><div class="doctor-card-head">${avatar(doctor.initials, doctor.color)}<div><h3>${safe(doctor.name)}</h3><p>${safe(doctor.department)}</p></div></div><div class="doctor-card-tags">${serviceTag}<span class="tag-opd">Fee ${formatCurrency(doctor.consultationFee ?? 0)}</span></div><div class="doctor-card-meta"><span>Experience <strong>${safe(doctor.experience || 'N/A')}</strong></span><span>${safe(doctor.patients)} visits</span><span class="availability ${doctor.status === 'Available' ? '' : 'busy'}">${safe(doctor.status)}</span></div></article>`;
+          const departedTag = isDeparted ? '<span class="tag-departed">Left Hospital · History Preserved</span>' : '';
+          const statusMarkup = isDeparted
+            ? `<span class="availability departed">Left ${doctor.leftAt ? formatDate(doctor.leftAt) : 'Hospital'}</span>`
+            : `<span class="availability ${doctor.status === 'Available' ? '' : 'busy'}">${safe(doctor.status)}</span>`;
+          return `<article class="doctor-card doctor-card-interactive${isDeparted ? ' doctor-card-departed' : ''}"><button type="button" class="card-hit-area" data-action="doctor-details" data-name="${safe(doctor.name)}" aria-label="View details for ${safe(doctor.name)}"></button><div class="doctor-card-head">${avatar(doctor.initials, doctor.color)}<div><h3>${safe(doctor.name)}</h3><p>${safe(doctor.department)}</p></div></div><div class="doctor-card-tags">${serviceTag}<span class="tag-opd">Fee ${formatCurrency(doctor.consultationFee ?? 0)}</span>${departedTag}</div><div class="doctor-card-meta"><span>Experience <strong>${safe(doctor.experience || 'N/A')}</strong></span><span>${safe(doctor.patients)} visits</span>${statusMarkup}</div></article>`;
         }).join('')
         : '<div class="panel empty-state">No doctors match your search.</div>';
-  return `<div class="section-toolbar"><div><h2>Doctors</h2><p>Clinical staff directory, consultation fees, and availability.</p></div><button class="button button-primary" data-action="add-doctor"><span>+</span> Add doctor</button></div><div class="doctor-grid">${content}</div>`;
+  return `<div class="section-toolbar"><div><h2>Doctors</h2><p>Clinical staff directory, consultation history, and departure archive.</p></div><button class="button button-primary" data-action="add-doctor"><span>+</span> Add doctor</button></div><div class="doctor-grid">${content}</div>`;
 }
 
 function departmentsView() {
@@ -434,7 +444,7 @@ function setupPageFilters() {
       ...departments.map((department) => [department.name, department.name])
     ]);
     addFilterSelect(actions, 'Availability', 'doctorStatusFilter', selectedDoctorStatus, [
-      ['all', 'All doctors'], ['Available', 'Available'], ['In consultation', 'In consultation']
+      ['all', 'All doctors'], ['Available', 'Available'], ['In consultation', 'In consultation'], ['departed', 'Left Hospital (Old Records)']
     ]);
     const addButton = toolbar.querySelector('button[data-action="add-doctor"]');
     if (addButton) actions.append(addButton);
@@ -736,7 +746,7 @@ function openDataModal(type, record = null) {
         <label class="form-field">Gender<select name="gender" required><option value="">Select gender</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option></select></label></div>
         <label class="form-field">Phone<input name="phone" type="tel" maxlength="20" placeholder="Optional" /></label>
         <label class="form-field">Reported illness, diagnosis or symptoms<textarea name="conditionDetails" rows="3" maxlength="5000" placeholder="Enter patient-reported symptoms or a clinician-confirmed diagnosis."></textarea></label>
-        <label class="form-field">Doctor for the patient<select name="assignedDoctorId" required><option value="">Select doctor</option>${doctors.map((doctor) => `<option value="${safe(doctor.id)}">${safe(doctor.name)} · ${safe(doctor.department)}</option>`).join('')}</select></label>
+        <label class="form-field">Doctor for the patient<select name="assignedDoctorId" required><option value="">Select doctor</option>${doctors.filter((doctor) => doctor.employmentStatus !== 'departed' || String(doctor.id) === String(record?.assignedDoctorId || '')).map((doctor) => `<option value="${safe(doctor.id)}">${safe(doctor.name)} · ${safe(doctor.department)}${doctor.employmentStatus === 'departed' ? ' (Left Hospital)' : ''}</option>`).join('')}</select></label>
         <label class="form-field">Message for the patient<textarea name="patientMessage" rows="3" maxlength="5000" placeholder="Tell the patient which doctor to contact and what appointment to book."></textarea></label>
         <label class="form-field">Private case handoff for the doctor<textarea name="doctorInstructions" rows="3" maxlength="5000" placeholder="Relevant case details for the assigned doctor."></textarea></label>`
     },
@@ -832,7 +842,9 @@ function openDetailModal(type, name) {
 
   detailModalOpener = document.activeElement;
   if (type === 'doctor') {
+    const isDeparted = record.employmentStatus === 'departed';
     const assignedCases = patients.filter((patient) => String(patient.assignedDoctorId || '') === String(record.id));
+    const pastAppointments = appointments.filter((item) => item.doctor === record.name);
     const caseMarkup = patientsLoading
       ? '<p class="detail-empty">Loading assigned patient records...</p>'
       : patientsError
@@ -840,17 +852,27 @@ function openDetailModal(type, name) {
         : assignedCases.length
           ? assignedCases.map((patient) => `<article class="case-card"><div class="case-card-head"><strong>${safe(patient.name)} · #${safe(patient.id)}</strong><span>${safe(patient.phone || 'No phone')}</span></div><p><b>Reported illness / symptoms:</b> ${safe(patient.conditionDetails || 'Not entered')}</p><p><b>Admin handoff:</b> ${safe(patient.doctorInstructions || 'No private handoff note entered.')}</p><button class="text-button" type="button" data-action="patient-details" data-name="${safe(patient.id)}">Open patient record</button></article>`).join('')
           : '<p class="detail-empty">No patients have been assigned to this doctor.</p>';
-    detailModalEyebrow.textContent = 'DOCTOR PROFILE';
+    const apptHistoryMarkup = pastAppointments.length
+      ? pastAppointments.slice(0, 8).map((item) => `<article class="case-card"><div class="case-card-head"><strong>${safe(item.patient)} · ${safe(item.id)}</strong><span>${formatDate(item.date)} · ${formatTime(item.time)}</span></div><p><b>Status:</b> ${safe(item.status)} · <b>Type:</b> ${safe(item.appointmentType || 'appointment')} · <b>Fee:</b> ${formatCurrency(item.consultationFee ?? 0)}</p></article>`).join('')
+      : '<p class="detail-empty">No recorded appointments for this doctor yet.</p>';
+    const archiveNotice = isDeparted
+      ? `<div class="archive-notice"><strong>Doctor Left Hospital${record.leftAt ? ` on ${formatDate(record.leftAt)}` : ''}</strong> — Login &amp; hospital info access are locked without Main Founder permission, and all old clinical details remain preserved here.</div>`
+      : '';
+    detailModalEyebrow.textContent = isDeparted ? 'FORMER DOCTOR · ARCHIVE' : 'DOCTOR PROFILE';
     detailModalTitle.textContent = record.name;
-    detailModalContent.innerHTML = `<div class="detail-grid">
+    detailModalContent.innerHTML = `${archiveNotice}<div class="detail-grid">
       <div class="detail-stat"><span>Department</span><strong>${safe(record.department || 'Not assigned')}</strong></div>
-      <div class="detail-stat"><span>Availability</span><strong>${safe(record.status || 'Not specified')}</strong></div>
+      <div class="detail-stat"><span>Hospital Status</span><strong>${isDeparted ? 'Left Hospital' : safe(record.status || 'Available')}</strong></div>
       <div class="detail-stat"><span>Experience</span><strong>${safe(record.experience || 'Not specified')}</strong></div>
+      <div class="detail-stat"><span>Consultation Fee</span><strong>${formatCurrency(record.consultationFee ?? 0)}</strong></div>
       <div class="detail-stat"><span>Patient visits</span><strong>${safe(record.patients ?? 0)}</strong></div>
+      <div class="detail-stat"><span>Old Appointments</span><strong>${pastAppointments.length}</strong></div>
     </div>
-    <h3 class="detail-section-title">Assigned patient case handoff</h3>
-    <p class="detail-description">These admin-entered case details are available for the assigned doctor. Confirm any information with the patient during the visit.</p>
-    <div class="case-list">${caseMarkup}</div>`;} else if (type === 'department') {
+    <h3 class="detail-section-title">Assigned patient case handoff (${assignedCases.length})</h3>
+    <p class="detail-description">All assigned patient cases and clinical handoff notes remain permanently preserved even after a doctor leaves.</p>
+    <div class="case-list">${caseMarkup}</div>
+    <h3 class="detail-section-title">Past appointments history (${pastAppointments.length})</h3>
+    <div class="case-list">${apptHistoryMarkup}</div>`;} else if (type === 'department') {
     const assignedDoctors = doctors.filter((doctor) => doctor.department === record.name);
     const doctorList = assignedDoctors.length
       ? assignedDoctors.map((doctor) => `<div class="detail-doctor">${avatar(doctor.initials || initialsFor(doctor.name), doctor.color)}<span class="detail-doctor-copy"><strong>${safe(doctor.name)}</strong><small>${safe(doctor.experience || 'Experience not listed')}</small></span><span class="availability ${doctor.status === 'Available' ? '' : 'busy'}">${safe(doctor.status || 'Unknown')}</span></div>`).join('')
@@ -941,6 +963,17 @@ function openDetailModal(type, name) {
       handoffButton.dataset.id = String(record.id);
       handoffButton.textContent = 'Print assigned cases';
       actions.append(handoffButton);
+      if (adminProfile?.isFounder) {
+        const isDeparted = record.employmentStatus === 'departed';
+        const departBtn = document.createElement('button');
+        departBtn.type = 'button';
+        departBtn.className = isDeparted ? 'button button-primary' : 'button button-danger';
+        departBtn.dataset.action = 'toggle-doctor-departure';
+        departBtn.dataset.id = String(record.id);
+        departBtn.dataset.departed = isDeparted ? 'false' : 'true';
+        departBtn.textContent = isDeparted ? 'Restore doctor permission' : 'Mark Left Hospital & Revoke';
+        actions.append(departBtn);
+      }
     }
     const editButton = document.createElement('button');
     editButton.type = 'button';
@@ -997,6 +1030,7 @@ function updateDoctorOptions() {
   const selectedDepartment = departmentField.value;
   const serviceType = typeField?.value || 'appointment';
   const availableDoctors = doctors.filter((doctor) =>
+    doctor.employmentStatus !== 'departed' &&
     (doctor.serviceType || 'appointment') === serviceType &&
     (!selectedDepartment || doctor.department === selectedDepartment)
   );
@@ -1010,8 +1044,9 @@ function updatePatientDoctorOptions() {
   ].filter(Boolean);
   for (const doctorField of fields) {
     const previousValue = doctorField.value;
-    doctorField.innerHTML = `<option value="">Select doctor</option>${doctors.map((doctor) => `<option value="${safe(doctor.id)}">${safe(doctor.name)} · ${safe(doctor.department)}</option>`).join('')}`;
-    if (doctors.some((doctor) => String(doctor.id) === previousValue)) doctorField.value = previousValue;
+    const selectable = doctors.filter((doctor) => doctor.employmentStatus !== 'departed' || String(doctor.id) === String(previousValue));
+    doctorField.innerHTML = `<option value="">Select doctor</option>${selectable.map((doctor) => `<option value="${safe(doctor.id)}">${safe(doctor.name)} · ${safe(doctor.department)}${doctor.employmentStatus === 'departed' ? ' (Left Hospital)' : ''}</option>`).join('')}`;
+    if (selectable.some((doctor) => String(doctor.id) === previousValue)) doctorField.value = previousValue;
   }
 }
 
@@ -1581,6 +1616,27 @@ document.addEventListener('click', (event) => {
     return;
   }
   if (action === 'appointment-status') { updateAppointmentStatus(actionElement.dataset.name, actionElement.dataset.status, actionElement); return; }
+  if (action === 'toggle-doctor-departure') {
+    const doctorId = Number(actionElement.dataset.id);
+    const departed = actionElement.dataset.departed === 'true';
+    actionElement.disabled = true;
+    apiRequest(`doctors/${doctorId}/departure`, {
+      method: 'PATCH',
+      body: JSON.stringify({ departed })
+    }).then((updatedDoctor) => {
+      doctors = doctors.map((doc) => (Number(doc.id) === Number(doctorId) ? updatedDoctor : doc));
+      updateDoctorOptions();
+      updatePatientDoctorOptions();
+      if (adminAccountsLoaded) loadAdmins();
+      closeDetailModal();
+      render();
+      showToast(updatedDoctor.message || 'Doctor status updated while preserving all old records.');
+    }).catch((error) => {
+      actionElement.disabled = false;
+      showToast(error.message);
+    });
+    return;
+  }
   if (action === 'toggle-admin-status') {
     const adminId = Number(actionElement.dataset.adminId);
     const nextStatus = actionElement.dataset.nextStatus === 'active' ? 'active' : 'revoked';
@@ -1591,6 +1647,7 @@ document.addEventListener('click', (event) => {
     }).then((updated) => {
       adminAccounts = adminAccounts.map((acc) => (Number(acc.id) === Number(adminId) ? { ...acc, status: updated.status } : acc));
       renderAdminList();
+      loadDoctors();
       showToast(updated.message || 'Staff access permission updated.');
     }).catch((error) => {
       actionElement.disabled = false;

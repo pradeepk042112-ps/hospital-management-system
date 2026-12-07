@@ -1354,6 +1354,35 @@ tbody tr:hover { background: #f8fafc; }
   margin: 0;
   font-size: 13px;
 }
+.doctor-card-departed {
+  border-color: #fecaca;
+  background: #fffafa;
+}
+.availability.departed {
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+.tag-departed {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 11px;
+  font-weight: 600;
+}
+.archive-notice {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 12.5px;
+}
 
 /* Responsive */
 @media (max-width: 1050px) {

@@ -442,6 +442,43 @@ function requireFounder(req, res) {
   return true;
 }
 
+async function linkDoctorProfileToAdmin(connection, hospitalId, adminId, name, role) {
+  if (role !== 'Doctor' || !name) return;
+  await connection.execute(
+    'UPDATE doctors SET admin_id = ? WHERE hospital_id = ? AND LOWER(name) = LOWER(?) AND admin_id IS NULL',
+    [adminId, hospitalId, name]
+  );
+}
+
+async function syncDoctorArchiveWithAdminStatus(connection, hospitalId, targetAdmin, nextStatus) {
+  const isDoctor = targetAdmin.role === 'Doctor';
+  const whereClause = isDoctor
+    ? 'WHERE hospital_id = ? AND (admin_id = ? OR LOWER(name) = LOWER(?))'
+    : 'WHERE hospital_id = ? AND admin_id = ?';
+  const whereParams = isDoctor
+    ? [hospitalId, targetAdmin.id, targetAdmin.name]
+    : [hospitalId, targetAdmin.id];
+  if (nextStatus === 'revoked') {
+    await connection.execute(
+      `UPDATE doctors
+       SET employment_status = 'departed',
+           left_at = COALESCE(left_at, NOW()),
+           left_reason = COALESCE(left_reason, 'Left hospital · Access revoked')
+       ${whereClause}`,
+      whereParams
+    );
+  } else {
+    await connection.execute(
+      `UPDATE doctors
+       SET employment_status = 'active',
+           left_at = NULL,
+           left_reason = NULL
+       ${whereClause}`,
+      whereParams
+    );
+  }
+}
+
 async function createAdminSession(connection, adminId, res) {
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + SESSION_DURATION_MS);
@@ -741,6 +778,7 @@ app.post('/api/auth/register', async (req, res) => {
         [name, email, phone, targetHospital.id, staffRole, passwordHash]
       );
       adminId = result.insertId;
+      await linkDoctorProfileToAdmin(connection, targetHospital.id, adminId, name, staffRole);
       newAdmin = {
         id: adminId,
         name,
@@ -1158,7 +1196,7 @@ app.get('/api/public/hospitals/:hospitalId/doctors', async (req, res) => {
              departments.name AS department
       FROM doctors
       INNER JOIN departments ON departments.id = doctors.department_id
-      WHERE doctors.hospital_id = ? AND departments.hospital_id = ?
+      WHERE doctors.hospital_id = ? AND departments.hospital_id = ? AND doctors.employment_status = 'active'
       ORDER BY departments.name, doctors.name
     `, [hospitalId, hospitalId]);
     res.json({ hospital: hospitalRows[0], doctors: rows });
@@ -1352,11 +1390,11 @@ app.post('/api/public/appointments', async (req, res) => {
     const loggedInPatient = await getPatientForToken(getPatientSessionToken(req));
     const [doctorRows] = await db.execute(`
       SELECT doctors.name, doctors.hospital_id, doctors.service_type, doctors.consultation_fee,
-             departments.name AS department, hospitals.name AS hospital_name
+             doctors.employment_status, departments.name AS department, hospitals.name AS hospital_name
       FROM doctors
       INNER JOIN departments ON departments.id = doctors.department_id
       INNER JOIN hospitals ON hospitals.id = doctors.hospital_id
-      WHERE doctors.id = ? AND doctors.hospital_id = ? AND departments.hospital_id = ? AND hospitals.active = 1
+      WHERE doctors.id = ? AND doctors.hospital_id = ? AND departments.hospital_id = ? AND hospitals.active = 1 AND doctors.employment_status = 'active'
       LIMIT 1
     `, [doctorId, hospitalId, hospitalId]);
     if (!doctorRows.length) return res.status(400).json({ message: 'This doctor is not available at the selected hospital.' });
@@ -1531,6 +1569,7 @@ app.post('/api/admins', async (req, res) => {
       "INSERT INTO admins (name, email, mobile_phone, hospital_id, role, is_founder, status, password_hash) VALUES (?, ?, ?, ?, ?, 0, 'active', ?)",
       [name, email, phone, hospitalId, role, passwordHash]
     );
+    await linkDoctorProfileToAdmin(db, hospitalId, result.insertId, name, role);
     res.status(201).json({
       id: result.insertId,
       name,
@@ -1588,6 +1627,7 @@ app.patch('/api/admins/:id/status', async (req, res) => {
         [targetId, req.admin.hospital_id]
       );
     }
+    await syncDoctorArchiveWithAdminStatus(connection, req.admin.hospital_id, target, nextStatus);
     await connection.commit();
 
     res.json({
@@ -1935,6 +1975,14 @@ async function ensureDashboardTables() {
       if (!doctorTypeColumns.length) await db.query("ALTER TABLE doctors ADD COLUMN service_type ENUM('appointment','emergency') NOT NULL DEFAULT 'appointment' AFTER experience");
       const [consultationFeeColumns] = await db.query("SHOW COLUMNS FROM doctors LIKE 'consultation_fee'");
       if (!consultationFeeColumns.length) await db.query('ALTER TABLE doctors ADD COLUMN consultation_fee DECIMAL(10,2) UNSIGNED NOT NULL DEFAULT 0 AFTER service_type');
+      const [doctorAdminColumns] = await db.query("SHOW COLUMNS FROM doctors LIKE 'admin_id'");
+      if (!doctorAdminColumns.length) await db.query('ALTER TABLE doctors ADD COLUMN admin_id BIGINT UNSIGNED NULL AFTER hospital_id');
+      const [employmentStatusColumns] = await db.query("SHOW COLUMNS FROM doctors LIKE 'employment_status'");
+      if (!employmentStatusColumns.length) await db.query("ALTER TABLE doctors ADD COLUMN employment_status ENUM('active', 'departed') NOT NULL DEFAULT 'active' AFTER consultation_fee");
+      const [leftAtColumns] = await db.query("SHOW COLUMNS FROM doctors LIKE 'left_at'");
+      if (!leftAtColumns.length) await db.query('ALTER TABLE doctors ADD COLUMN left_at TIMESTAMP NULL AFTER employment_status');
+      const [leftReasonColumns] = await db.query("SHOW COLUMNS FROM doctors LIKE 'left_reason'");
+      if (!leftReasonColumns.length) await db.query('ALTER TABLE doctors ADD COLUMN left_reason VARCHAR(255) NULL AFTER left_at');
       const [departmentIndexes] = await db.query("SHOW INDEX FROM departments WHERE Key_name = 'unique_department_name'");
       if (departmentIndexes.length) await db.query('ALTER TABLE departments DROP INDEX unique_department_name');
       const [departmentHospitalIndexes] = await db.query("SHOW INDEX FROM departments WHERE Key_name = 'unique_department_hospital_name'");
@@ -2126,13 +2174,16 @@ app.get('/api/doctors', async (req, res) => {
 try {
 await ensureDashboardTables();
 const [rows] = await db.query(`
-  SELECT doctors.id, doctors.name, departments.name AS department, doctors.initials,
+  SELECT doctors.id, doctors.admin_id AS adminId, doctors.name, departments.name AS department, doctors.initials,
   doctors.color, doctors.patient_count AS patients, doctors.status, doctors.experience,
-  doctors.service_type AS serviceType, doctors.consultation_fee AS consultationFee
+  doctors.service_type AS serviceType, doctors.consultation_fee AS consultationFee,
+  doctors.employment_status AS employmentStatus,
+  DATE_FORMAT(doctors.left_at, '%Y-%m-%d') AS leftAt,
+  doctors.left_reason AS leftReason
   FROM doctors
   INNER JOIN departments ON departments.id = doctors.department_id
   WHERE doctors.hospital_id = ? AND departments.hospital_id = ?
-  ORDER BY doctors.patient_count DESC, doctors.name
+  ORDER BY (doctors.employment_status = 'departed') ASC, doctors.patient_count DESC, doctors.name
 `, [req.admin.hospital_id || 1, req.admin.hospital_id || 1]);
 res.json(rows);
 } catch (error) {
@@ -2270,9 +2321,12 @@ await db.execute(`
 `, [req.admin.hospital_id || 1, name, departmentRows[0].id, initials, color, patients, status, experience, serviceType, consultationFee]);
 await db.execute('UPDATE departments SET doctor_count = doctor_count + 1 WHERE id = ?', [departmentRows[0].id]);
 const [rows] = await db.execute(`
-  SELECT doctors.id, doctors.name, departments.name AS department, doctors.initials,
+  SELECT doctors.id, doctors.admin_id AS adminId, doctors.name, departments.name AS department, doctors.initials,
   doctors.color, doctors.patient_count AS patients, doctors.status, doctors.experience,
-  doctors.service_type AS serviceType, doctors.consultation_fee AS consultationFee
+  doctors.service_type AS serviceType, doctors.consultation_fee AS consultationFee,
+  doctors.employment_status AS employmentStatus,
+  DATE_FORMAT(doctors.left_at, '%Y-%m-%d') AS leftAt,
+  doctors.left_reason AS leftReason
   FROM doctors INNER JOIN departments ON departments.id = doctors.department_id
   WHERE doctors.name = ? AND doctors.hospital_id = ?
 `, [name, req.admin.hospital_id || 1]);
@@ -2340,9 +2394,12 @@ if (previousDepartmentId !== nextDepartmentId) {
   await connection.execute('UPDATE departments SET doctor_count = doctor_count + 1 WHERE id = ?', [nextDepartmentId]);
 }
 const [updatedRows] = await connection.execute(`
-  SELECT doctors.id, doctors.name, departments.name AS department, doctors.initials,
+  SELECT doctors.id, doctors.admin_id AS adminId, doctors.name, departments.name AS department, doctors.initials,
   doctors.color, doctors.patient_count AS patients, doctors.status, doctors.experience,
-  doctors.service_type AS serviceType, doctors.consultation_fee AS consultationFee
+  doctors.service_type AS serviceType, doctors.consultation_fee AS consultationFee,
+  doctors.employment_status AS employmentStatus,
+  DATE_FORMAT(doctors.left_at, '%Y-%m-%d') AS leftAt,
+  doctors.left_reason AS leftReason
   FROM doctors INNER JOIN departments ON departments.id = doctors.department_id
   WHERE doctors.id = ?
 `, [id]);
@@ -2356,6 +2413,97 @@ res.status(500).json({ message: 'Doctor database mein update nahi ho paaya.' });
 } finally {
 if (connection) connection.release();
 }
+});
+
+app.patch('/api/doctors/:id/departure', async (req, res) => {
+  if (!requireFounder(req, res)) return;
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return res.status(400).json({ message: 'Valid doctor ID is required.' });
+  }
+  const departed = Boolean(req.body?.departed);
+  const reason = typeof req.body?.reason === 'string' && req.body.reason.trim()
+    ? req.body.reason.trim().slice(0, 255)
+    : 'Left hospital';
+
+  let connection;
+  try {
+    await ensureDashboardTables();
+    const hospitalId = req.admin.hospital_id || 1;
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    const [docRows] = await connection.execute(
+      'SELECT id, admin_id, name FROM doctors WHERE id = ? AND hospital_id = ? LIMIT 1',
+      [id, hospitalId]
+    );
+    if (!docRows.length) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Doctor not found in your hospital.' });
+    }
+    const doctorRow = docRows[0];
+
+    if (departed) {
+      await connection.execute(
+        "UPDATE doctors SET employment_status = 'departed', left_at = COALESCE(left_at, NOW()), left_reason = ? WHERE id = ? AND hospital_id = ?",
+        [reason, id, hospitalId]
+      );
+      const [matchingAdmins] = await connection.execute(
+        "SELECT id FROM admins WHERE hospital_id = ? AND is_founder = 0 AND (id = ? OR (LOWER(name) = LOWER(?) AND role = 'Doctor'))",
+        [hospitalId, doctorRow.admin_id || 0, doctorRow.name]
+      );
+      if (matchingAdmins.length) {
+        const ids = matchingAdmins.map((a) => a.id);
+        await connection.query(
+          "UPDATE admins SET status = 'revoked', revoked_at = COALESCE(revoked_at, NOW()), revoked_by = ? WHERE id IN (?) AND hospital_id = ?",
+          [req.admin.id, ids, hospitalId]
+        );
+        await connection.query('DELETE FROM admin_sessions WHERE admin_id IN (?)', [ids]);
+        await connection.query('DELETE FROM admin_login_challenges WHERE admin_id IN (?)', [ids]);
+      }
+    } else {
+      await connection.execute(
+        "UPDATE doctors SET employment_status = 'active', left_at = NULL, left_reason = NULL WHERE id = ? AND hospital_id = ?",
+        [id, hospitalId]
+      );
+      const [matchingAdmins] = await connection.execute(
+        "SELECT id FROM admins WHERE hospital_id = ? AND is_founder = 0 AND (id = ? OR (LOWER(name) = LOWER(?) AND role = 'Doctor'))",
+        [hospitalId, doctorRow.admin_id || 0, doctorRow.name]
+      );
+      if (matchingAdmins.length) {
+        const ids = matchingAdmins.map((a) => a.id);
+        await connection.query(
+          "UPDATE admins SET status = 'active', revoked_at = NULL, revoked_by = NULL WHERE id IN (?) AND hospital_id = ?",
+          [ids, hospitalId]
+        );
+      }
+    }
+
+    const [updatedRows] = await connection.execute(`
+      SELECT doctors.id, doctors.admin_id AS adminId, doctors.name, departments.name AS department, doctors.initials,
+      doctors.color, doctors.patient_count AS patients, doctors.status, doctors.experience,
+      doctors.service_type AS serviceType, doctors.consultation_fee AS consultationFee,
+      doctors.employment_status AS employmentStatus,
+      DATE_FORMAT(doctors.left_at, '%Y-%m-%d') AS leftAt,
+      doctors.left_reason AS leftReason
+      FROM doctors INNER JOIN departments ON departments.id = doctors.department_id
+      WHERE doctors.id = ?
+    `, [id]);
+    await connection.commit();
+
+    res.json({
+      ...updatedRows[0],
+      message: departed
+        ? 'Doctor marked as Left Hospital. Login access is revoked and all historical details are preserved.'
+        : 'Doctor permission restored by the Main Founder.'
+    });
+  } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
+    console.error('Doctor departure update error:', error.message);
+    res.status(500).json({ message: 'Could not update doctor departure status.' });
+  } finally {
+    if (connection) connection.release();
+  }
 });
 
 app.post('/api/invoices', async (req, res) => {
@@ -2488,10 +2636,13 @@ await ensurePatientsTable();
 if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to continue.' });
 if (assignedDoctorId !== null) {
   const [doctorRows] = await db.execute(
-    'SELECT id FROM doctors WHERE id = ? AND hospital_id = ? LIMIT 1',
+    'SELECT id, employment_status FROM doctors WHERE id = ? AND hospital_id = ? LIMIT 1',
     [assignedDoctorId, req.admin.hospital_id || 1]
   );
   if (!doctorRows.length) return res.status(400).json({ message: 'Selected doctor nahi mila. Doctor list refresh karke try karein.' });
+  if (doctorRows[0].employment_status === 'departed') {
+    return res.status(400).json({ message: 'Selected doctor has left the hospital. Assign an active doctor.' });
+  }
 }
 const adminId = req.admin.id;
 const [result] = await db.execute(
@@ -2621,7 +2772,7 @@ return res.status(400).json({ message: 'SMS ke liye patient ka mobile +country c
 try {
 await ensureDashboardTables();
 const [doctorRows] = await db.execute(`
-  SELECT doctors.id, doctors.service_type, doctors.consultation_fee
+  SELECT doctors.id, doctors.service_type, doctors.consultation_fee, doctors.employment_status
   FROM doctors
   INNER JOIN departments ON departments.id = doctors.department_id
   WHERE doctors.name = ? AND departments.name = ? AND doctors.hospital_id = ? AND departments.hospital_id = ?
@@ -2629,6 +2780,9 @@ const [doctorRows] = await db.execute(`
 `, [doctor, department, req.admin.hospital_id || 1, req.admin.hospital_id || 1]);
 if (!doctorRows.length) {
   return res.status(400).json({ message: 'Selected doctor department se match nahi karta.' });
+}
+if (doctorRows[0].employment_status === 'departed') {
+  return res.status(400).json({ message: 'This doctor has left the hospital. Select an active doctor for new appointments.' });
 }
 if (doctorRows[0].service_type !== appointmentType) {
   return res.status(400).json({ message: appointmentType === 'emergency'
