@@ -917,13 +917,33 @@ tbody tr:hover { background: #f8fafc; }
 .app-shell[hidden], [hidden] { display: none !important; }
 .auth-screen {
   min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: #eef2f6;
+}
+.portal-topbar {
+  background: var(--white);
+  border-bottom: 1px solid var(--line);
+}
+.portal-topbar-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.portal-topbar-inner .brand { padding: 0; }
+.portal-topbar-actions { display: flex; align-items: center; gap: 10px; }
+.auth-card-stage {
+  flex: 1;
   display: grid;
   place-items: center;
-  padding: 24px 16px;
-  background: #e9eef3;
+  padding: 32px 16px;
 }
 .auth-card {
-  width: min(100%, 440px);
+  width: min(100%, 450px);
   padding: 28px;
   border: 1px solid #cbd5e1;
   border-top: 4px solid var(--primary);
@@ -932,7 +952,7 @@ tbody tr:hover { background: #f8fafc; }
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
 }
 .auth-brand { margin-bottom: 22px; color: var(--navy); text-decoration: none; padding: 0; }
-.auth-card > .eyebrow { color: var(--primary); }
+.auth-card > .eyebrow, .public-booking-panel > .eyebrow, .portal-intro-bar .eyebrow { color: var(--primary); }
 .auth-card h1 {
   margin: 6px 0 0;
   color: var(--navy);
@@ -940,10 +960,190 @@ tbody tr:hover { background: #f8fafc; }
   font-weight: 700;
   letter-spacing: -0.3px;
 }
-.public-booking-card {
-  width: min(100%, 520px);
-  max-height: calc(100vh - 48px);
-  overflow-y: auto;
+.public-portal {
+  flex: 1;
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 26px 20px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.portal-intro-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+}
+.portal-intro-bar h1 {
+  margin: 4px 0 0;
+  color: var(--navy);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+}
+.portal-intro-bar .auth-intro { margin: 4px 0 0; }
+.portal-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
+.portal-filter-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.portal-filter-btn {
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--ink);
+  background: #f8fafc;
+  font-size: 13px;
+  font-weight: 600;
+}
+.portal-filter-btn:hover { background: #edf2f7; }
+.portal-filter-btn.active {
+  color: #ffffff;
+  border-color: var(--primary);
+  background: var(--primary);
+}
+.portal-search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  color: var(--muted);
+  background: var(--white);
+  font-size: 12.5px;
+}
+.portal-search-box:focus-within { border-color: var(--primary); }
+.portal-search-box input {
+  width: 210px;
+  border: 0;
+  outline: 0;
+  color: var(--ink);
+  font-size: 13px;
+}
+.portal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(330px, 0.85fr);
+  gap: 22px;
+  align-items: start;
+}
+.hospital-directory { display: grid; gap: 12px; }
+.hospital-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.hospital-card:hover { border-color: #94a3b8; }
+.hospital-card.selected {
+  border-color: var(--primary);
+  background: #f7fbff;
+  box-shadow: 0 0 0 2px rgba(15, 82, 136, 0.12);
+}
+.hospital-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.hospital-card h3 {
+  margin: 0;
+  color: var(--navy);
+  font-size: 15.5px;
+  font-weight: 700;
+}
+.hospital-meta {
+  display: grid;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.hospital-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.tag-gov {
+  display: inline-block;
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border: 1px solid #b8e0d2;
+  border-radius: 4px;
+  color: #0f6b4f;
+  background: #eaf7f2;
+  font-size: 11px;
+  font-weight: 700;
+}
+.tag-private {
+  display: inline-block;
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  color: #334155;
+  background: #f1f5f9;
+  font-size: 11px;
+  font-weight: 700;
+}
+.public-booking-panel {
+  padding: 22px;
+  border: 1px solid #cbd5e1;
+  border-top: 4px solid var(--primary);
+  border-radius: 6px;
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+  position: sticky;
+  top: 20px;
+}
+.public-booking-panel h2 {
+  margin: 4px 0 0;
+  color: var(--navy);
+  font-size: 19px;
+  font-weight: 700;
+}
+.public-booking-panel .auth-intro { margin: 4px 0 14px; }
+.selected-hospital-banner {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid #bfd8ec;
+  border-radius: 5px;
+  color: #0b416c;
+  background: #f0f6fc;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.portal-footer {
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
 }
 .public-back-button { width: 100%; margin-top: 8px; }
 .auth-intro { margin: 6px 0 18px; color: var(--muted); font-size: 13px; line-height: 1.5; }
@@ -1051,6 +1251,10 @@ tbody tr:hover { background: #f8fafc; }
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .content-grid { grid-template-columns: minmax(0, 1.5fr) minmax(240px, 0.95fr); gap: 14px; }
 }
+@media (max-width: 900px) {
+  .portal-grid { grid-template-columns: 1fr; }
+  .public-booking-panel { position: static; }
+}
 @media (max-width: 780px) {
   .sidebar { transform: translateX(-100%); transition: transform 0.2s ease; }
   .sidebar.open { transform: translateX(0); }
@@ -1088,5 +1292,9 @@ tbody tr:hover { background: #f8fafc; }
   .form-row { grid-template-columns: 1fr; gap: 0; }
   .modal { padding: 18px; }
   .auth-card { padding: 22px 18px; }
+  .portal-topbar-inner { padding: 10px 14px; }
+  .public-portal { padding: 16px 12px 28px; }
+  .portal-intro-bar, .public-booking-panel { padding: 16px; }
+  .portal-search-box, .portal-search-box input { width: 100%; }
   .footer { flex-direction: column; gap: 4px; font-size: 11px; }
 }

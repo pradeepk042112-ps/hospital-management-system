@@ -9,74 +9,119 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>CarePoint | Clinical &amp; Hospital Operations</title>
-  <link rel="stylesheet" href="style.css?v=ui-clinical-20261207" />
-  <script src="script.js?v=ui-clinical-20261207" defer></script>
+  <link rel="stylesheet" href="style.css?v=portal-hospitals-20261207" />
+  <script src="script.js?v=portal-hospitals-20261207" defer></script>
 </head>
 <body>
   <main class="auth-screen" id="authScreen" aria-labelledby="authTitle">
-    <section class="auth-card" hidden>
-      <a class="brand auth-brand" href="#" aria-label="CarePoint">
-        <span class="brand-mark" aria-hidden="true">+</span>
-        <span>CarePoint<small>CLINICAL RECORDS &amp; OPD</small></span>
-      </a>
-      <span class="eyebrow" id="authEyebrow">STAFF &amp; ADMIN PORTAL</span>
-      <h1 id="authTitle">Admin sign in</h1>
-      <p class="auth-intro" id="authIntro">Sign in with your registered email or mobile number.</p>
-      <p class="auth-message" id="authMessage" role="status" aria-live="polite" hidden></p>
-      <form id="authForm">
-        <label class="form-field" id="authNameField" hidden>Full name<input name="name" maxlength="100" autocomplete="name" placeholder="e.g. Dr. Rajesh Sharma" /></label>
-        <label class="form-field" id="authHospitalField" hidden>Hospital name<input name="hospitalName" maxlength="150" placeholder="e.g. City Care Hospital" /></label>
-        <label class="form-field" id="authEmailField">Email address<input name="email" type="email" maxlength="150" autocomplete="email" placeholder="admin@hospital.org" /></label>
-        <label class="form-field" id="authPhoneField"><span id="authPhoneLabel">Mobile number</span><input name="phone" type="tel" maxlength="20" autocomplete="tel" placeholder="9876543210" /></label>
-        <label class="form-field" id="authPasswordField">Password<input name="password" type="password" required minlength="6" maxlength="200" autocomplete="current-password" placeholder="Minimum 6 characters" /></label>
-        <button class="button button-primary auth-submit" id="authSubmit" type="submit">Sign in</button>
-      </form>
-      <form id="otpForm" hidden>
-        <p class="auth-intro" id="otpIntro">Enter the verification code sent to your phone.</p>
-        <p class="auth-message" id="otpMessage" role="status" aria-live="polite" hidden></p>
-        <label class="form-field"><span id="otpCodeLabel">SMS verification code</span><input name="code" type="text" required inputmode="numeric" pattern="[0-9]{4,10}" maxlength="10" autocomplete="one-time-code" placeholder="Enter OTP" /></label>
-        <button class="button button-primary auth-submit" id="otpSubmit" type="submit">Verify and continue</button>
-        <div class="otp-actions"><button class="auth-mode-toggle" id="otpResend" type="button">Resend code</button><button class="auth-mode-toggle" id="otpBack" type="button">Back to sign in</button></div>
-      </form>
-      <form id="resetForm" hidden>
-        <p class="auth-intro" id="resetIntro">Enter the verification code and choose a new password.</p>
-        <p class="auth-message" id="resetMessage" role="status" aria-live="polite" hidden></p>
-        <label class="form-field"><span id="resetCodeLabel">SMS verification code</span><input name="code" type="text" required inputmode="numeric" pattern="[0-9]{4,10}" maxlength="10" autocomplete="one-time-code" placeholder="Enter OTP" /></label>
-        <label class="form-field">New password<input name="newPassword" type="password" required minlength="10" maxlength="200" autocomplete="new-password" placeholder="At least 10 characters" /></label>
-        <button class="button button-primary auth-submit" id="resetSubmit" type="submit">Reset password and sign in</button>
-        <div class="otp-actions"><button class="auth-mode-toggle" id="resetResend" type="button">Resend code</button><button class="auth-mode-toggle" id="resetBack" type="button">Back to sign in</button></div>
-      </form>
-      <div class="auth-links">
-        <button class="auth-mode-toggle" id="authRegisterToggle" type="button">Register new hospital admin</button>
-        <button class="auth-mode-toggle" id="authForgotToggle" type="button">Forgot password</button>
-        <button class="auth-mode-toggle" id="publicBookingToggle" type="button">Patient appointment desk</button>
-        <button class="auth-mode-toggle" id="authModeToggle" type="button" hidden>Retry connection</button>
-      </div>
-      <p class="auth-footnote">Restricted to authorized hospital staff. All sessions are logged.</p>
-    </section>
-
-    <section class="auth-card public-booking-card" id="publicBookingCard">
-      <a class="brand auth-brand" href="#" aria-label="CarePoint">
-        <span class="brand-mark" aria-hidden="true">+</span>
-        <span>CarePoint<small>PATIENT APPOINTMENT DESK</small></span>
-      </a>
-      <span class="eyebrow">OPD &amp; EMERGENCY REGISTRATION</span>
-      <h1>Book a hospital visit</h1>
-      <p class="auth-intro">Select a registered hospital, service type, and consulting doctor.</p>
-      <form id="publicBookingForm">
-        <label class="form-field">Hospital<select name="hospitalId" required><option value="">Loading hospitals...</option></select></label>
-        <label class="form-field">Service type<select name="appointmentType" required><option value="appointment">Scheduled OPD appointment</option><option value="emergency">Emergency / immediate care</option></select></label>
-        <label class="form-field">Doctor<select name="doctorId" required><option value="">Select a hospital first</option></select></label>
-        <label class="form-field">Patient full name<input name="patient" required maxlength="150" placeholder="Enter full name" /></label>
-        <label class="form-field">Mobile number (optional)<input name="patientPhone" type="tel" maxlength="20" autocomplete="tel" placeholder="9876543210" /></label>
-        <div class="form-row">
-          <label class="form-field">Preferred date<input name="date" type="date" required /></label>
-          <label class="form-field">Preferred time<input name="time" type="time" required /></label>
+    <header class="portal-topbar">
+      <div class="portal-topbar-inner">
+        <a class="brand" href="#" aria-label="CarePoint">
+          <span class="brand-mark" aria-hidden="true">+</span>
+          <span>CarePoint<small>PUBLIC HEALTH &amp; HOSPITAL DIRECTORY</small></span>
+        </a>
+        <div class="portal-topbar-actions">
+          <button class="button button-quiet" id="portalStaffLoginBtn" type="button">Hospital staff login</button>
         </div>
-        <p class="auth-message" id="publicBookingMessage" role="status" aria-live="polite" hidden></p>
-        <button class="button button-primary auth-submit" type="submit">Submit booking</button>
-        <button class="button button-quiet public-back-button" id="publicBookingBack" type="button">Hospital staff / admin login</button>
-      </form>
+      </div>
+    </header>
+
+    <div class="auth-card-stage" id="authCardStage" hidden>
+      <section class="auth-card" hidden>
+        <span class="eyebrow" id="authEyebrow">STAFF &amp; ADMIN PORTAL</span>
+        <h1 id="authTitle">Admin sign in</h1>
+        <p class="auth-intro" id="authIntro">Sign in with your registered email or mobile number.</p>
+        <p class="auth-message" id="authMessage" role="status" aria-live="polite" hidden></p>
+        <form id="authForm">
+          <label class="form-field" id="authNameField" hidden>Full name<input name="name" maxlength="100" autocomplete="name" placeholder="e.g. Dr. Rajesh Sharma" /></label>
+          <label class="form-field" id="authHospitalField" hidden>Hospital name<input name="hospitalName" maxlength="150" placeholder="e.g. District Government Hospital" /></label>
+          <div class="form-row" id="authHospitalMetaRow" hidden>
+            <label class="form-field" id="authHospitalTypeField">Hospital category<select name="hospitalType"><option value="private">Private / Multi-Specialty</option><option value="government">Government Hospital / CHC</option></select></label>
+            <label class="form-field" id="authHospitalCityField">City (optional)<input name="city" maxlength="100" placeholder="e.g. Lucknow" /></label>
+          </div>
+          <label class="form-field" id="authEmailField">Email address<input name="email" type="email" maxlength="150" autocomplete="email" placeholder="admin@hospital.org" /></label>
+          <label class="form-field" id="authPhoneField"><span id="authPhoneLabel">Mobile number</span><input name="phone" type="tel" maxlength="20" autocomplete="tel" placeholder="9876543210" /></label>
+          <label class="form-field" id="authPasswordField">Password<input name="password" type="password" required minlength="6" maxlength="200" autocomplete="current-password" placeholder="Minimum 6 characters" /></label>
+          <button class="button button-primary auth-submit" id="authSubmit" type="submit">Sign in</button>
+        </form>
+        <form id="otpForm" hidden>
+          <p class="auth-intro" id="otpIntro">Enter the verification code sent to your phone.</p>
+          <p class="auth-message" id="otpMessage" role="status" aria-live="polite" hidden></p>
+          <label class="form-field"><span id="otpCodeLabel">SMS verification code</span><input name="code" type="text" required inputmode="numeric" pattern="[0-9]{4,10}" maxlength="10" autocomplete="one-time-code" placeholder="Enter OTP" /></label>
+          <button class="button button-primary auth-submit" id="otpSubmit" type="submit">Verify and continue</button>
+          <div class="otp-actions"><button class="auth-mode-toggle" id="otpResend" type="button">Resend code</button><button class="auth-mode-toggle" id="otpBack" type="button">Back to sign in</button></div>
+        </form>
+        <form id="resetForm" hidden>
+          <p class="auth-intro" id="resetIntro">Enter the verification code and choose a new password.</p>
+          <p class="auth-message" id="resetMessage" role="status" aria-live="polite" hidden></p>
+          <label class="form-field"><span id="resetCodeLabel">SMS verification code</span><input name="code" type="text" required inputmode="numeric" pattern="[0-9]{4,10}" maxlength="10" autocomplete="one-time-code" placeholder="Enter OTP" /></label>
+          <label class="form-field">New password<input name="newPassword" type="password" required minlength="10" maxlength="200" autocomplete="new-password" placeholder="At least 10 characters" /></label>
+          <button class="button button-primary auth-submit" id="resetSubmit" type="submit">Reset password and sign in</button>
+          <div class="otp-actions"><button class="auth-mode-toggle" id="resetResend" type="button">Resend code</button><button class="auth-mode-toggle" id="resetBack" type="button">Back to sign in</button></div>
+        </form>
+        <div class="auth-links">
+          <button class="auth-mode-toggle" id="authRegisterToggle" type="button">Register new hospital admin</button>
+          <button class="auth-mode-toggle" id="authForgotToggle" type="button">Forgot password</button>
+          <button class="auth-mode-toggle" id="publicBookingToggle" type="button">Back to hospital directory</button>
+          <button class="auth-mode-toggle" id="authModeToggle" type="button" hidden>Retry connection</button>
+        </div>
+        <p class="auth-footnote">Restricted to authorized hospital staff. All sessions are logged.</p>
+      </section>
+    </div>
+
+    <section class="public-portal" id="publicBookingCard">
+      <div class="portal-intro-bar">
+        <div>
+          <span class="eyebrow">GOVERNMENT &amp; PRIVATE OPD DESK</span>
+          <h1>Hospital Directory &amp; Appointment Registration</h1>
+          <p class="auth-intro">Browse registered Government and Private hospitals below, compare OPD fees, and book an appointment.</p>
+        </div>
+        <div class="portal-filter-row">
+          <div class="portal-filter-tabs" role="group" aria-label="Filter hospitals by category">
+            <button type="button" class="portal-filter-btn active" data-hospital-filter="all">All Hospitals</button>
+            <button type="button" class="portal-filter-btn" data-hospital-filter="government">Government Hospitals</button>
+            <button type="button" class="portal-filter-btn" data-hospital-filter="private">Private Hospitals</button>
+          </div>
+          <label class="portal-search-box">
+            <span>Search</span>
+            <input id="publicHospitalSearch" type="search" placeholder="Hospital name or city..." aria-label="Search hospitals" />
+          </label>
+        </div>
+      </div>
+
+      <div class="portal-grid">
+        <div class="portal-directory-col">
+          <div class="hospital-directory" id="publicHospitalList">
+            <div class="panel empty-state">Loading registered hospitals...</div>
+          </div>
+        </div>
+
+        <aside class="public-booking-panel" id="publicBookingPanel">
+          <span class="eyebrow">OPD &amp; EMERGENCY BOOKING</span>
+          <h2>Book a hospital visit</h2>
+          <p class="auth-intro">Choose a hospital from the directory or dropdown and fill patient details.</p>
+          <div class="selected-hospital-banner" id="publicSelectedHospitalBanner" hidden></div>
+          <form id="publicBookingForm">
+            <label class="form-field">Hospital<select name="hospitalId" required><option value="">Loading hospitals...</option></select></label>
+            <label class="form-field">Service type<select name="appointmentType" required><option value="appointment">Scheduled OPD appointment</option><option value="emergency">Emergency / immediate care</option></select></label>
+            <label class="form-field">Doctor<select name="doctorId" required><option value="">Select a hospital first</option></select></label>
+            <label class="form-field">Patient full name<input name="patient" required maxlength="150" placeholder="Enter full name" /></label>
+            <label class="form-field">Mobile number (optional)<input name="patientPhone" type="tel" maxlength="20" autocomplete="tel" placeholder="9876543210" /></label>
+            <div class="form-row">
+              <label class="form-field">Preferred date<input name="date" type="date" required /></label>
+              <label class="form-field">Preferred time<input name="time" type="time" required /></label>
+            </div>
+            <p class="auth-message" id="publicBookingMessage" role="status" aria-live="polite" hidden></p>
+            <button class="button button-primary auth-submit" type="submit">Submit booking</button>
+            <button class="button button-quiet public-back-button" id="publicBookingBack" type="button">Hospital staff / admin login</button>
+          </form>
+        </aside>
+      </div>
+
+      <footer class="portal-footer">
+        <span>CarePoint Public Health Portal</span>
+        <span>Registered Government &amp; Private Hospitals · OPD &amp; Emergency Registration</span>
+      </footer>
     </section>
   </main>
 

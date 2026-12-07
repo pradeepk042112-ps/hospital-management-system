@@ -88,6 +88,7 @@ async function ensureAuthTables() {
         CREATE TABLE IF NOT EXISTS hospitals (
           id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
           name VARCHAR(150) NOT NULL,
+          hospital_type ENUM('government', 'private') NOT NULL DEFAULT 'private',
           address VARCHAR(255) NULL,
           city VARCHAR(100) NULL,
           state VARCHAR(100) NULL,
@@ -98,7 +99,30 @@ async function ensureAuthTables() {
           UNIQUE KEY unique_hospital_name (name)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
       `);
-      await db.query('INSERT IGNORE INTO hospitals (id, name) VALUES (1, ?)', ['CarePoint Hospital']);
+      const [hospitalTypeColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'hospital_type'");
+      if (!hospitalTypeColumns.length) {
+        await db.query("ALTER TABLE hospitals ADD COLUMN hospital_type ENUM('government', 'private') NOT NULL DEFAULT 'private' AFTER name");
+      }
+      await db.query(
+        'INSERT IGNORE INTO hospitals (id, name, hospital_type, address, city, state, phone) VALUES (1, ?, ?, ?, ?, ?, ?)',
+        ['CarePoint Hospital', 'private', 'Sector 18, Link Road', 'Noida', 'Uttar Pradesh', '0120-4102200']
+      );
+      await db.query(
+        'UPDATE hospitals SET address = ?, city = ?, state = ?, phone = ? WHERE id = 1 AND city IS NULL',
+        ['Sector 18, Link Road', 'Noida', 'Uttar Pradesh', '0120-4102200']
+      );
+      const seededHospitals = [
+        ['District Government Hospital', 'government', 'Civil Lines, Station Road', 'Lucknow', 'Uttar Pradesh', '0522-2234100'],
+        ['State Medical College & Hospital', 'government', 'Medical Campus Marg', 'Kanpur', 'Uttar Pradesh', '0512-2535400'],
+        ['City Civil Government Hospital', 'government', 'Cantt Road, Sigra', 'Varanasi', 'Uttar Pradesh', '0542-2501122'],
+        ['Community Health Centre (CHC) Sector 4', 'government', 'Block C, Main Market', 'Ghaziabad', 'Uttar Pradesh', '0120-2450108']
+      ];
+      for (const h of seededHospitals) {
+        await db.execute(
+          'INSERT IGNORE INTO hospitals (name, hospital_type, address, city, state, phone) VALUES (?, ?, ?, ?, ?, ?)',
+          h
+        );
+      }
       await db.query(`
         CREATE TABLE IF NOT EXISTS admins (
           id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -460,6 +484,8 @@ app.post('/api/auth/register', async (req, res) => {
   const phone = normalizeMobilePhone(req.body?.phone);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const hospitalName = typeof req.body?.hospitalName === 'string' ? req.body.hospitalName.trim() : '';
+  const hospitalType = req.body?.hospitalType === 'government' ? 'government' : 'private';
+  const city = typeof req.body?.city === 'string' ? req.body.city.trim().slice(0, 100) : '';
   if (!validAdminDetails(name, email, phone, password)) {
     return res.status(400).json({ message: 'Enter full name, valid email, 10-digit mobile number, and password (at least 6 characters).' });
   }
@@ -490,8 +516,8 @@ app.post('/api/auth/register', async (req, res) => {
 
     await connection.beginTransaction();
     const [hospitalResult] = await connection.execute(
-      'INSERT INTO hospitals (name) VALUES (?)',
-      [hospitalName]
+      'INSERT INTO hospitals (name, hospital_type, city) VALUES (?, ?, ?)',
+      [hospitalName, hospitalType, city || null]
     );
     const hospitalId = hospitalResult.insertId;
     const [result] = await connection.execute(
@@ -822,10 +848,10 @@ app.get('/api/public/hospitals', async (req, res) => {
   try {
     await ensureAuthTables();
     const [rows] = await db.execute(`
-      SELECT id, name, address, city, state, phone
+      SELECT id, name, hospital_type AS hospitalType, address, city, state, phone
       FROM hospitals
       WHERE active = 1
-      ORDER BY name ASC
+      ORDER BY (hospital_type = 'government') DESC, name ASC
     `);
     res.json(rows);
   } catch (error) {
@@ -1036,6 +1062,15 @@ const defaultDoctors = [
   ['Dr. Vikram Shah', 'Pediatrics', 'VS', 'blue', 14, 'Available', '7 years']
 ];
 
+const defaultGovDoctors = [
+  ['Dr. S. K. Tiwari', 'General Medicine', 'ST', 'blue', 42, 'Available', '16 years'],
+  ['Dr. Rajeshwari Devi', 'Pediatrics', 'RD', 'mint', 38, 'Available', '14 years'],
+  ['Dr. R. P. Verma', 'Orthopedics', 'RV', 'peach', 31, 'Available', '18 years'],
+  ['Dr. Anjali Mishra', 'Cardiology', 'AM', 'lavender', 29, 'Available', '12 years'],
+  ['Dr. Farhan Ahmad', 'Neurology', 'FA', 'blue', 24, 'In consultation', '11 years'],
+  ['Dr. Sunita Yadav', 'Dermatology', 'SY', 'rose', 27, 'Available', '9 years']
+];
+
 const defaultInvoices = [
   ['INV-2038', 'Aanya Sharma', 'Consultation · Cardiology', 1500, 'Paid'],
   ['INV-2037', 'Rohan Verma', 'Diagnostic · Neurology', 2800, 'Pending'],
@@ -1213,6 +1248,12 @@ function startAppointmentSmsWorker() {
 }
 
 async function seedHospitalDefaults(connection, hospitalId) {
+  const [[hospitalRow]] = await connection.query(
+    'SELECT hospital_type FROM hospitals WHERE id = ? LIMIT 1',
+    [hospitalId]
+  );
+  const isGov = hospitalRow?.hospital_type === 'government';
+
   const [[departmentStats]] = await connection.query(
     'SELECT COUNT(*) AS total FROM departments WHERE hospital_id = ?',
     [hospitalId]
@@ -1236,7 +1277,8 @@ async function seedHospitalDefaults(connection, hospitalId) {
       [hospitalId]
     );
     const departmentIds = new Map(departmentRows.map((department) => [department.name, department.id]));
-    for (const [name, department, initials, color, patients, status, experience] of defaultDoctors) {
+    const roster = isGov ? defaultGovDoctors : defaultDoctors;
+    for (const [name, department, initials, color, patients, status, experience] of roster) {
       const departmentId = departmentIds.get(department);
       if (!departmentId) continue;
       await connection.execute(`
@@ -1251,13 +1293,15 @@ async function seedHospitalDefaults(connection, hospitalId) {
     [hospitalId]
   );
   if (Number(emergencyStats.total) === 0) {
+    const opdFee = isGov ? 20 : 300;
+    const emergFee = isGov ? 0 : 500;
     await connection.execute(
-      'UPDATE doctors SET consultation_fee = CASE WHEN consultation_fee = 0 THEN 300 ELSE consultation_fee END WHERE hospital_id = ?',
-      [hospitalId]
+      'UPDATE doctors SET consultation_fee = CASE WHEN consultation_fee = 0 THEN ? ELSE consultation_fee END WHERE hospital_id = ?',
+      [opdFee, hospitalId]
     );
     await connection.execute(
-      "UPDATE doctors SET service_type = 'emergency', consultation_fee = CASE WHEN consultation_fee IN (0, 300) THEN 500 ELSE consultation_fee END WHERE id = (SELECT id FROM (SELECT id FROM doctors WHERE hospital_id = ? AND status = 'Available' ORDER BY id ASC LIMIT 1) emergency_doctor)",
-      [hospitalId]
+      "UPDATE doctors SET service_type = 'emergency', consultation_fee = CASE WHEN consultation_fee IN (0, 20, 300) THEN ? ELSE consultation_fee END WHERE id = (SELECT id FROM (SELECT id FROM doctors WHERE hospital_id = ? AND status = 'Available' ORDER BY id ASC LIMIT 1) emergency_doctor)",
+      [emergFee, hospitalId]
     );
   }
 }

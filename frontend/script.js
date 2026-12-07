@@ -105,6 +105,9 @@ const authScreen = document.getElementById('authScreen');
 const authForm = document.getElementById('authForm');
 const authNameField = document.getElementById('authNameField');
 const authHospitalField = document.getElementById('authHospitalField');
+const authHospitalMetaRow = document.getElementById('authHospitalMetaRow');
+const authCardStage = document.getElementById('authCardStage');
+const portalStaffLoginBtn = document.getElementById('portalStaffLoginBtn');
 const authEmailField = document.getElementById('authEmailField');
 const authPhoneField = document.getElementById('authPhoneField');
 const authPasswordField = document.getElementById('authPasswordField');
@@ -1047,8 +1050,13 @@ function setAuthMode(mode, message = '') {
   appShell.hidden = true;
   const publicCard = document.getElementById('publicBookingCard');
   if (publicCard) publicCard.hidden = true;
-  const adminCard = authScreen.querySelector('.auth-card:not(.public-booking-card)');
+  if (authCardStage) authCardStage.hidden = false;
+  const adminCard = authScreen.querySelector('.auth-card');
   if (adminCard) adminCard.hidden = false;
+  if (portalStaffLoginBtn) {
+    portalStaffLoginBtn.textContent = 'Hospital directory';
+    portalStaffLoginBtn.dataset.viewMode = 'portal';
+  }
   authForm.hidden = mode === 'error';
   otpForm.hidden = true;
   if (resetForm) resetForm.hidden = true;
@@ -1071,6 +1079,7 @@ function setAuthMode(mode, message = '') {
     authIntro.textContent = 'Enter your details to create an administrator account.';
     if (authNameField) authNameField.hidden = false;
     if (authHospitalField) authHospitalField.hidden = false;
+    if (authHospitalMetaRow) authHospitalMetaRow.hidden = false;
     authForm.elements.hospitalName.required = true;
     if (authEmailField) authEmailField.hidden = false;
     if (authPhoneField) authPhoneField.hidden = false;
@@ -1095,6 +1104,7 @@ function setAuthMode(mode, message = '') {
     authIntro.textContent = 'Sign in with your email or mobile number and password.';
     if (authNameField) authNameField.hidden = true;
     if (authHospitalField) authHospitalField.hidden = true;
+    if (authHospitalMetaRow) authHospitalMetaRow.hidden = true;
     authForm.elements.hospitalName.required = false;
     if (authEmailField) authEmailField.hidden = false;
     if (authPhoneField) authPhoneField.hidden = false;
@@ -1122,6 +1132,7 @@ function setAuthMode(mode, message = '') {
     authIntro.textContent = 'Enter your registered email or mobile number to receive a verification code.';
     if (authNameField) authNameField.hidden = true;
     if (authHospitalField) authHospitalField.hidden = true;
+    if (authHospitalMetaRow) authHospitalMetaRow.hidden = true;
     authForm.elements.hospitalName.required = false;
     if (authEmailField) authEmailField.hidden = false;
     if (authPhoneField) authPhoneField.hidden = true;
@@ -1598,9 +1609,11 @@ authForm.addEventListener('submit', async (event) => {
       const phone = String(data.get('phone') || '').trim();
       const password = String(data.get('password') || '');
       const hospitalName = String(data.get('hospitalName') || '').trim();
+      const hospitalType = String(data.get('hospitalType') || 'private');
+      const city = String(data.get('city') || '').trim();
       const result = await apiRequest('auth/register', {
         method: 'POST',
-        body: JSON.stringify({ name, email, phone, password, hospitalName })
+        body: JSON.stringify({ name, email, phone, password, hospitalName, hospitalType, city })
       });
       authForm.reset();
       if (result.authenticated && result.admin) {
@@ -2056,12 +2069,22 @@ const publicBookingToggle = document.getElementById('publicBookingToggle');
 const publicBookingBack = document.getElementById('publicBookingBack');
 const publicBookingForm = document.getElementById('publicBookingForm');
 const publicBookingMessage = document.getElementById('publicBookingMessage');
+const publicHospitalList = document.getElementById('publicHospitalList');
+const publicHospitalSearch = document.getElementById('publicHospitalSearch');
+const publicSelectedHospitalBanner = document.getElementById('publicSelectedHospitalBanner');
+let publicHospitalsCache = [];
+let publicHospitalFilter = 'all';
 
 function showPublicBookingView() {
   authScreen.hidden = false;
   appShell.hidden = true;
-  const adminCard = authScreen.querySelector('.auth-card:not(.public-booking-card)');
+  if (authCardStage) authCardStage.hidden = true;
+  const adminCard = authScreen.querySelector('.auth-card');
   if (adminCard) adminCard.hidden = true;
+  if (portalStaffLoginBtn) {
+    portalStaffLoginBtn.textContent = 'Hospital staff login';
+    portalStaffLoginBtn.dataset.viewMode = 'login';
+  }
   publicBookingCard.hidden = false;
   const dateField = publicBookingForm.elements.date;
   dateField.min = localDateISO();
@@ -2069,15 +2092,75 @@ function showPublicBookingView() {
   loadPublicHospitals();
 }
 
+function updateSelectedHospitalBanner(hospitalId) {
+  if (!publicSelectedHospitalBanner) return;
+  const selected = publicHospitalsCache.find((h) => String(h.id) === String(hospitalId));
+  if (!selected) {
+    publicSelectedHospitalBanner.hidden = true;
+    publicSelectedHospitalBanner.innerHTML = '';
+    return;
+  }
+  const typeLabel = selected.hospitalType === 'government' ? 'Government Hospital' : 'Private Hospital';
+  const loc = [selected.address, selected.city].filter(Boolean).join(', ');
+  publicSelectedHospitalBanner.innerHTML = `Selected: <strong>${safe(selected.name)}</strong> (${typeLabel})${loc ? `<br><small>${safe(loc)}</small>` : ''}`;
+  publicSelectedHospitalBanner.hidden = false;
+}
+
+function renderPublicHospitalDirectory() {
+  if (!publicHospitalList) return;
+  const selectedId = String(publicBookingForm.elements.hospitalId.value || '');
+  const query = (publicHospitalSearch?.value || '').trim().toLowerCase();
+  const filtered = publicHospitalsCache.filter((hospital) => {
+    const typeMatch = publicHospitalFilter === 'all' || (hospital.hospitalType || 'private') === publicHospitalFilter;
+    const text = `${hospital.name} ${hospital.city || ''} ${hospital.state || ''} ${hospital.address || ''}`.toLowerCase();
+    return typeMatch && (!query || text.includes(query));
+  });
+  if (!filtered.length) {
+    publicHospitalList.innerHTML = '<div class="panel empty-state">No hospitals match your filter or search.</div>';
+    return;
+  }
+  publicHospitalList.innerHTML = filtered.map((hospital) => {
+    const isGov = hospital.hospitalType === 'government';
+    const isSelected = String(hospital.id) === selectedId;
+    const locationText = [hospital.address, hospital.city, hospital.state].filter(Boolean).join(', ') || 'Location registered on CarePoint';
+    return `<article class="hospital-card${isSelected ? ' selected' : ''}">
+      <div class="hospital-card-top">
+        <h3>${safe(hospital.name)}</h3>
+        <span class="${isGov ? 'tag-gov' : 'tag-private'}">${isGov ? 'Government Hospital' : 'Private Hospital'}</span>
+      </div>
+      <div class="hospital-meta">
+        <span>${safe(locationText)}</span>
+        ${hospital.phone ? `<span>Helpline: ${safe(hospital.phone)}</span>` : ''}
+      </div>
+      <div class="hospital-card-footer">
+        <span>${isGov ? 'Subsidized Govt OPD &amp; Emergency' : 'OPD &amp; Emergency Consultation'}</span>
+        <button type="button" class="button ${isSelected ? 'button-primary' : 'button-quiet'}" data-select-hospital="${hospital.id}">${isSelected ? 'Selected' : 'Select for booking'}</button>
+      </div>
+    </article>`;
+  }).join('');
+}
+
 async function loadPublicHospitals() {
   const hospitalField = publicBookingForm.elements.hospitalId;
   try {
     const hospitals = await apiRequest('public/hospitals');
-    hospitalField.innerHTML = '<option value="">Select a hospital</option>' + hospitals.map((hospital) =>
-      `<option value="${hospital.id}">${safe(hospital.name)}${hospital.city ? ` · ${safe(hospital.city)}` : ''}</option>`
-    ).join('');
+    publicHospitalsCache = Array.isArray(hospitals) ? hospitals : [];
+    const previousId = hospitalField.value;
+    hospitalField.innerHTML = '<option value="">Select a hospital</option>' + publicHospitalsCache.map((hospital) => {
+      const cat = hospital.hospitalType === 'government' ? 'Govt' : 'Private';
+      return `<option value="${hospital.id}">${safe(hospital.name)} (${cat})${hospital.city ? ` · ${safe(hospital.city)}` : ''}</option>`;
+    }).join('');
+    if (previousId && publicHospitalsCache.some((h) => String(h.id) === String(previousId))) {
+      hospitalField.value = previousId;
+    } else if (publicHospitalsCache.length) {
+      hospitalField.value = String(publicHospitalsCache[0].id);
+      loadPublicDoctors(hospitalField.value);
+    }
+    updateSelectedHospitalBanner(hospitalField.value);
+    renderPublicHospitalDirectory();
   } catch (error) {
     hospitalField.innerHTML = '<option value="">Hospitals unavailable</option>';
+    if (publicHospitalList) publicHospitalList.innerHTML = '<div class="panel empty-state">Could not load hospital directory.</div>';
   }
 }
 
@@ -2092,22 +2175,53 @@ async function loadPublicDoctors(hospitalId) {
   try {
     const result = await apiRequest(`public/hospitals/${encodeURIComponent(hospitalId)}/doctors`);
     const matchingDoctors = result.doctors.filter((doctor) => (doctor.service_type || 'appointment') === appointmentType);
-    doctorField.innerHTML = '<option value="">Select a doctor</option>' + matchingDoctors.map((doctor) =>
-      `<option value="${doctor.id}">${safe(doctor.name)} · ${safe(doctor.department)} · ₹${Number(doctor.consultation_fee || 0).toLocaleString('en-IN')}</option>`
-    ).join('');
+    doctorField.innerHTML = '<option value="">Select a doctor</option>' + matchingDoctors.map((doctor) => {
+      const feeNum = Number(doctor.consultation_fee || 0);
+      const feeLabel = feeNum === 0 ? 'Free' : `₹${feeNum.toLocaleString('en-IN')}`;
+      return `<option value="${doctor.id}">${safe(doctor.name)} · ${safe(doctor.department)} · ${feeLabel}</option>`;
+    }).join('');
   } catch (error) {
     doctorField.innerHTML = '<option value="">Doctors unavailable</option>';
   }
 }
 
+portalStaffLoginBtn?.addEventListener('click', () => {
+  if (portalStaffLoginBtn.dataset.viewMode === 'portal') {
+    showPublicBookingView();
+  } else {
+    setAuthMode('login');
+  }
+});
 publicBookingToggle?.addEventListener('click', () => {
   showPublicBookingView();
 });
 publicBookingBack?.addEventListener('click', () => {
   setAuthMode('login');
 });
+publicHospitalSearch?.addEventListener('input', renderPublicHospitalDirectory);
+document.querySelectorAll('[data-hospital-filter]').forEach((button) => {
+  button.addEventListener('click', () => {
+    publicHospitalFilter = button.dataset.hospitalFilter || 'all';
+    document.querySelectorAll('[data-hospital-filter]').forEach((b) => b.classList.toggle('active', b === button));
+    renderPublicHospitalDirectory();
+  });
+});
+publicHospitalList?.addEventListener('click', (event) => {
+  const selectButton = event.target.closest('[data-select-hospital]');
+  if (!selectButton) return;
+  const hospitalId = selectButton.dataset.selectHospital;
+  publicBookingForm.elements.hospitalId.value = hospitalId;
+  loadPublicDoctors(hospitalId);
+  updateSelectedHospitalBanner(hospitalId);
+  renderPublicHospitalDirectory();
+  if (window.matchMedia('(max-width: 900px)').matches) {
+    document.getElementById('publicBookingPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+});
 publicBookingForm.elements.hospitalId.addEventListener('change', (event) => {
   loadPublicDoctors(event.target.value);
+  updateSelectedHospitalBanner(event.target.value);
+  renderPublicHospitalDirectory();
 });
 publicBookingForm.elements.appointmentType.addEventListener('change', () => {
   loadPublicDoctors(publicBookingForm.elements.hospitalId.value);
@@ -2143,7 +2257,7 @@ publicBookingForm.addEventListener('submit', async (event) => {
     document.getElementById('printBookingProof')?.addEventListener('click', () => {
       const printWindow = window.open('', '_blank', 'width=800,height=900');
       if (!printWindow) return;
-      printWindow.document.write(`<html><head><title>Appointment Proof</title><style>body{font-family:Arial,sans-serif;padding:40px;color:#172b4d}h1{color:#16a995}.proof{border:2px solid #16a995;border-radius:12px;padding:24px}.row{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:10px 0}.fee{font-size:20px;font-weight:bold}@media print{button{display:none}}</style></head><body><h1>CarePoint Appointment Proof</h1><div class="proof"><div class="row"><span>Reference</span><strong>${safe(result.id)}</strong></div><div class="row"><span>Hospital</span><strong>${safe(hospitalName)}</strong></div><div class="row"><span>Patient</span><strong>${safe(result.patient)}</strong></div><div class="row"><span>Service</span><strong>${safe(result.appointmentType === 'emergency' ? 'Emergency care' : 'Scheduled appointment')}</strong></div><div class="row"><span>Doctor</span><strong>${safe(result.doctor)}</strong></div><div class="row"><span>Department</span><strong>${safe(result.department)}</strong></div><div class="row"><span>Date & Time</span><strong>${safe(formatDate(result.date))} · ${safe(formatTime(result.time))}</strong></div><div class="row"><span>Status</span><strong>${safe(result.status)}</strong></div><div class="row"><span>Minimum charge</span><span class="fee">₹${Number(result.consultationFee || 0).toLocaleString('en-IN')}</span></div></div><p>Present this proof at the hospital reception. This booking is valid only for the named hospital.</p></body></html>`);
+      printWindow.document.write(`<html><head><title>Appointment Proof</title><style>body{font-family:Arial,sans-serif;padding:40px;color:#142235}h1{color:#0f5288}.proof{border:2px solid #0f5288;border-radius:6px;padding:24px}.row{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:10px 0}.fee{font-size:20px;font-weight:bold}@media print{button{display:none}}</style></head><body><h1>CarePoint Appointment Proof</h1><div class="proof"><div class="row"><span>Reference</span><strong>${safe(result.id)}</strong></div><div class="row"><span>Hospital</span><strong>${safe(hospitalName)}</strong></div><div class="row"><span>Patient</span><strong>${safe(result.patient)}</strong></div><div class="row"><span>Service</span><strong>${safe(result.appointmentType === 'emergency' ? 'Emergency care' : 'Scheduled appointment')}</strong></div><div class="row"><span>Doctor</span><strong>${safe(result.doctor)}</strong></div><div class="row"><span>Department</span><strong>${safe(result.department)}</strong></div><div class="row"><span>Date & Time</span><strong>${safe(formatDate(result.date))} · ${safe(formatTime(result.time))}</strong></div><div class="row"><span>Status</span><strong>${safe(result.status)}</strong></div><div class="row"><span>Minimum charge</span><span class="fee">₹${Number(result.consultationFee || 0).toLocaleString('en-IN')}</span></div></div><p>Present this proof at the hospital reception. This booking is valid only for the named hospital.</p></body></html>`);
       printWindow.document.close();
       printWindow.focus();
       printWindow.print();
