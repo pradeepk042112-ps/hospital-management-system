@@ -23,7 +23,7 @@ app.use(cors({
   credentials: true
 }));
 app.use(express.json({ limit: '1mb' }));
-app.use(express.static(path.join(__dirname, '..', 'frontend')));
+app.use(express.static(path.join(__dirname, '..', 'frontend'), { index: false }));
 
 // Detect cloud-managed databases (e.g. TiDB Cloud, Aiven, ClearDB, or DB_SSL flag)
 const isCloudDatabase = process.env.DB_SSL === 'true' ||
@@ -2912,6 +2912,20 @@ res.status(500).json({ message: 'Appointment status update nahi ho paaya.' });
 }
 });
 app.get('/health', (req, res) => res.json({ status: 'ok', time: new Date().toISOString() }));
+
+app.get('/', (req, res) => {
+  if ('patient' in req.query) return res.redirect('/patient');
+  if ('staff' in req.query || 'admin' in req.query) return res.redirect('/staff');
+  res.sendFile(path.join(__dirname, '..', 'frontend', 'index.html'));
+});
+
+app.get(['/patient', '/patients', '/patient.html'], (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'frontend', 'patient.html'));
+});
+
+app.get(['/staff', '/admin', '/staff.html'], (req, res) => {
+  res.sendFile(path.join(__dirname, '..', 'frontend', 'staff.html'));
+});
 
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api')) return next();

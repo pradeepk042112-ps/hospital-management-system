@@ -1383,6 +1383,68 @@ tbody tr:hover { background: #f8fafc; }
   color: #991b1b;
   font-size: 12.5px;
 }
+.gateway-wrap {
+  width: min(1040px, 100%);
+  margin: 0 auto;
+  padding: 40px 20px 28px;
+  display: grid;
+  gap: 24px;
+}
+.gateway-header {
+  max-width: 680px;
+}
+.gateway-header h1 {
+  margin: 8px 0 8px;
+  color: var(--navy);
+  font-size: 28px;
+  letter-spacing: -0.4px;
+}
+.gateway-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.gateway-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.gateway-card-head h2 {
+  margin: 10px 0 6px;
+  color: var(--navy);
+  font-size: 20px;
+}
+.gateway-card-head p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.gateway-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.gateway-cta {
+  text-decoration: none;
+  text-align: center;
+}
+a.button {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+@media (max-width: 780px) {
+  .gateway-grid { grid-template-columns: 1fr; }
+}
 
 /* Responsive */
 @media (max-width: 1050px) {

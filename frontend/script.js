@@ -119,7 +119,6 @@ const authStaffPinField = document.getElementById('authStaffPinField');
 const authStaffPinLabel = document.getElementById('authStaffPinLabel');
 const authStaffPinHint = document.getElementById('authStaffPinHint');
 const authCardStage = document.getElementById('authCardStage');
-const portalStaffLoginBtn = document.getElementById('portalStaffLoginBtn');
 const portalPatientAuthBtn = document.getElementById('portalPatientAuthBtn');
 const patientAuthStage = document.getElementById('patientAuthStage');
 const patientAuthForm = document.getElementById('patientAuthForm');
@@ -1024,9 +1023,11 @@ function openDetailModal(type, name) {
 }
 
 function updateDoctorOptions() {
-  const departmentField = document.getElementById('appointmentForm').elements.department;
-  const doctorField = document.getElementById('appointmentForm').elements.doctor;
-  const typeField = document.getElementById('appointmentForm').elements.appointmentType;
+  const apptForm = document.getElementById('appointmentForm');
+  if (!apptForm) return;
+  const departmentField = apptForm.elements.department;
+  const doctorField = apptForm.elements.doctor;
+  const typeField = apptForm.elements.appointmentType;
   const selectedDepartment = departmentField.value;
   const serviceType = typeField?.value || 'appointment';
   const availableDoctors = doctors.filter((doctor) =>
@@ -1186,18 +1187,15 @@ function updateAuthRegisterSubmode() {
 }
 
 function setAuthMode(mode, message = '') {
-  authScreen.hidden = false;
-  appShell.hidden = true;
+  if (!authForm) return;
+  if (authScreen) authScreen.hidden = false;
+  if (appShell) appShell.hidden = true;
   const publicCard = document.getElementById('publicBookingCard');
   if (publicCard) publicCard.hidden = true;
   if (patientAuthStage) patientAuthStage.hidden = true;
   if (authCardStage) authCardStage.hidden = false;
-  const adminCard = authScreen.querySelector('#authCardStage .auth-card');
+  const adminCard = authScreen?.querySelector('#authCardStage .auth-card');
   if (adminCard) adminCard.hidden = false;
-  if (portalStaffLoginBtn) {
-    portalStaffLoginBtn.textContent = 'Hospital directory';
-    portalStaffLoginBtn.dataset.viewMode = 'portal';
-  }
   authForm.hidden = mode === 'error';
   otpForm.hidden = true;
   if (resetForm) resetForm.hidden = true;
@@ -1368,10 +1366,11 @@ function showResetStep(challengeToken, phoneMasked, demoCode = '') {
 }
 
 function enterApplication(admin) {
+  if (!appShell) return;
   adminProfile = admin;
   pendingChallengeToken = '';
   pendingPhoneMasked = '';
-  authScreen.hidden = true;
+  if (authScreen) authScreen.hidden = true;
   appShell.hidden = false;
   authForm.hidden = false;
   otpForm.hidden = true;
@@ -1397,19 +1396,23 @@ function enterApplication(admin) {
   loadInvoices();
 }
 
+const PORTAL_MODE = document.body?.dataset?.portal || 'gateway';
+
 async function checkAuthentication() {
+  if (PORTAL_MODE === 'patient') {
+    showPublicBookingView();
+    return;
+  }
+  if (PORTAL_MODE !== 'staff') return;
   try {
     const status = await apiRequest('auth/status');
     smsConfigured = Boolean(status.smsConfigured);
     demoOtpEnabled = Boolean(status.demoOtpEnabled);
     demoSmsEnabled = Boolean(status.demoSmsEnabled);
-    const patientMode = new URLSearchParams(window.location.search).has('patient');
-    if (patientMode) {
-      showPublicBookingView();
-    } else if (status.authenticated && status.admin) {
+    if (status.authenticated && status.admin) {
       enterApplication(status.admin);
     } else {
-      showPublicBookingView();
+      setAuthMode('login');
     }
   } catch (error) {
     setAuthMode('error', error.message || 'Could not reach the backend. Start the backend and MySQL, then retry.');
@@ -1523,20 +1526,20 @@ async function updateAppointmentStatus(code, status, button) {
 }
 
 document.addEventListener('click', (event) => {
-  if (!event.target.closest('#globalSearchBox')) searchResults.hidden = true;
+  if (!event.target.closest('#globalSearchBox') && searchResults) searchResults.hidden = true;
   const pageButton = event.target.closest('[data-page]');
-  if (pageButton) {
+  if (pageButton && pageContent) {
     event.preventDefault();
     currentPage = pageButton.dataset.page;
     if (currentPage === 'doctors' && pageButton.dataset.filterStatus) selectedDoctorStatus = pageButton.dataset.filterStatus;
     if (currentPage === 'doctors' && pageButton.dataset.filterDepartment) selectedDoctorDepartment = pageButton.dataset.filterDepartment;
     searchTerm = '';
-    globalSearch.value = '';
-    globalSearchBox.classList.remove('open');
-    searchToggle.setAttribute('aria-expanded', 'false');
-    searchResults.hidden = true;
+    if (globalSearch) globalSearch.value = '';
+    globalSearchBox?.classList.remove('open');
+    searchToggle?.setAttribute('aria-expanded', 'false');
+    if (searchResults) searchResults.hidden = true;
     render();
-    document.getElementById('sidebar').classList.remove('open');
+    document.getElementById('sidebar')?.classList.remove('open');
     return;
   }
   const actionElement = event.target.closest('[data-action]');
@@ -1672,7 +1675,7 @@ document.addEventListener('click', (event) => {
   if (event.target === profileModal) closeProfileModal();
 });
 
-pageContent.addEventListener('change', (event) => {
+pageContent?.addEventListener('change', (event) => {
   if (event.target.id === 'doctorDepartmentFilter') selectedDoctorDepartment = event.target.value;
   else if (event.target.id === 'doctorStatusFilter') selectedDoctorStatus = event.target.value;
   else if (event.target.id === 'invoiceStatusFilter') selectedInvoiceStatus = event.target.value;
@@ -1681,12 +1684,15 @@ pageContent.addEventListener('change', (event) => {
 });
 
 const appointmentForm = document.getElementById('appointmentForm');
-const appointmentPatientPhone = appointmentForm.elements.patientPhone;
-const appointmentSmsConsent = appointmentForm.elements.smsConsent;
+const appointmentPatientPhone = appointmentForm?.elements.patientPhone || null;
+const appointmentSmsConsent = appointmentForm?.elements.smsConsent || null;
 function updateAppointmentSmsRequirement() {
-  appointmentPatientPhone.required = appointmentSmsConsent.checked;
+  if (appointmentPatientPhone && appointmentSmsConsent) {
+    appointmentPatientPhone.required = appointmentSmsConsent.checked;
+  }
 }
 function updateAppointmentTypeFields() {
+  if (!appointmentForm) return;
   const emergency = appointmentForm.elements.appointmentType?.value === 'emergency';
   if (appointmentForm.elements.date?.parentElement) {
     appointmentForm.elements.date.parentElement.hidden = emergency;
@@ -1697,17 +1703,18 @@ function updateAppointmentTypeFields() {
     appointmentForm.elements.time.required = !emergency;
   }
 }
-appointmentSmsConsent.addEventListener('change', updateAppointmentSmsRequirement);
-updateAppointmentSmsRequirement();
-appointmentForm.elements.department.addEventListener('change', updateDoctorOptions);
-appointmentForm.elements.appointmentType.addEventListener('change', () => {
+if (appointmentForm) {
+  appointmentSmsConsent?.addEventListener('change', updateAppointmentSmsRequirement);
+  updateAppointmentSmsRequirement();
+  appointmentForm.elements.department?.addEventListener('change', updateDoctorOptions);
+  appointmentForm.elements.appointmentType?.addEventListener('change', () => {
+    updateAppointmentTypeFields();
+    updateDoctorOptions();
+  });
   updateAppointmentTypeFields();
   updateDoctorOptions();
-});
-updateAppointmentTypeFields();
-updateDoctorOptions();
 
-appointmentForm.addEventListener('submit', async (event) => {
+  appointmentForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const data = new FormData(event.currentTarget);
   const patient = String(data.get('patient')).trim();
@@ -1758,26 +1765,27 @@ appointmentForm.addEventListener('submit', async (event) => {
     submitButton.disabled = false;
   }
 });
+}
 
-document.getElementById('closeModal').addEventListener('click', closeModal);
-document.getElementById('cancelModal').addEventListener('click', closeModal);
-document.getElementById('patientCloseModal').addEventListener('click', closePatientModal);
-document.getElementById('patientCancelModal').addEventListener('click', closePatientModal);
-document.getElementById('dataModalClose').addEventListener('click', closeDataModal);
-document.getElementById('dataModalCancel').addEventListener('click', closeDataModal);
-document.getElementById('detailModalClose').addEventListener('click', closeDetailModal);
-document.getElementById('notificationModalClose').addEventListener('click', closeNotificationModal);
-document.getElementById('profileModalClose').addEventListener('click', closeProfileModal);
-document.getElementById('profileModalCancel').addEventListener('click', closeProfileModal);
-document.getElementById('logoutButton').addEventListener('click', handleLogout);
+document.getElementById('closeModal')?.addEventListener('click', closeModal);
+document.getElementById('cancelModal')?.addEventListener('click', closeModal);
+document.getElementById('patientCloseModal')?.addEventListener('click', closePatientModal);
+document.getElementById('patientCancelModal')?.addEventListener('click', closePatientModal);
+document.getElementById('dataModalClose')?.addEventListener('click', closeDataModal);
+document.getElementById('dataModalCancel')?.addEventListener('click', closeDataModal);
+document.getElementById('detailModalClose')?.addEventListener('click', closeDetailModal);
+document.getElementById('notificationModalClose')?.addEventListener('click', closeNotificationModal);
+document.getElementById('profileModalClose')?.addEventListener('click', closeProfileModal);
+document.getElementById('profileModalCancel')?.addEventListener('click', closeProfileModal);
+document.getElementById('logoutButton')?.addEventListener('click', handleLogout);
 document.querySelectorAll('.profile-mini, .top-profile').forEach((button) => button.addEventListener('click', openProfileModal));
 if (authModeToggle) authModeToggle.addEventListener('click', checkAuthentication);
-if (authForm.elements.registrationType) {
+if (authForm?.elements.registrationType) {
   authForm.elements.registrationType.addEventListener('change', () => {
     if (['setup', 'register'].includes(authForm.dataset.mode)) updateAuthRegisterSubmode();
   });
 }
-if (authRegisterToggle) {
+if (authRegisterToggle && authForm) {
   authRegisterToggle.addEventListener('click', () => {
     const current = authForm.dataset.mode;
     if (current === 'register' || current === 'setup') {
@@ -1787,7 +1795,7 @@ if (authRegisterToggle) {
     }
   });
 }
-authForm.addEventListener('submit', async (event) => {
+authForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const mode = authForm.dataset.mode;
   if (!['setup', 'register', 'login', 'forgot'].includes(mode)) return;
@@ -1876,7 +1884,7 @@ authForm.addEventListener('submit', async (event) => {
     submitButton.disabled = false;
   }
 });
-otpForm.addEventListener('submit', async (event) => {
+otpForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const button = otpForm.querySelector('button[type="submit"]');
   button.disabled = true;
@@ -1894,7 +1902,7 @@ otpForm.addEventListener('submit', async (event) => {
     button.disabled = false;
   }
 });
-document.getElementById('otpResend').addEventListener('click', async (event) => {
+document.getElementById('otpResend')?.addEventListener('click', async (event) => {
   const button = event.currentTarget;
   button.disabled = true;
   otpMessage.hidden = true;
@@ -1913,7 +1921,7 @@ document.getElementById('otpResend').addEventListener('click', async (event) => 
     button.disabled = false;
   }
 });
-document.getElementById('otpBack').addEventListener('click', () => {
+document.getElementById('otpBack')?.addEventListener('click', () => {
   pendingChallengeToken = '';
   pendingPhoneMasked = '';
   otpForm.hidden = true;
@@ -2002,11 +2010,11 @@ if (authForgotToggle) {
 document.addEventListener('focusout', (event) => {
   const input = event.target;
   if (input instanceof HTMLInputElement && !input.readOnly &&
-      (input.type === 'tel' || input === authForm.elements.phone)) {
+      (input.type === 'tel' || (authForm && input === authForm.elements.phone))) {
     input.value = normalizeMobilePhone(input.value);
   }
 });
-profileForm.addEventListener('submit', async (event) => {
+profileForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const data = new FormData(profileForm);
   const submitButton = profileForm.querySelector('button[type="submit"]');
@@ -2027,7 +2035,7 @@ profileForm.addEventListener('submit', async (event) => {
     submitButton.disabled = false;
   }
 });
-pageContent.addEventListener('submit', (event) => {
+pageContent?.addEventListener('submit', (event) => {
   if (event.target.id !== 'settingsForm') return;
   event.preventDefault();
   const data = new FormData(event.target);
@@ -2042,7 +2050,7 @@ pageContent.addEventListener('submit', (event) => {
   render();
   showToast('Display settings saved.');
 });
-pageContent.addEventListener('submit', async (event) => {
+pageContent?.addEventListener('submit', async (event) => {
   if (event.target.id === 'passwordForm') {
     event.preventDefault();
     const form = event.target;
@@ -2123,7 +2131,7 @@ pageContent.addEventListener('submit', async (event) => {
   }
 });
 const patientForm = document.getElementById('patientForm');
-patientForm.addEventListener('submit', async (event) => {
+patientForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const data = new FormData(patientForm);
   const submitButton = patientForm.querySelector('button[type="submit"]');
@@ -2156,7 +2164,7 @@ patientForm.addEventListener('submit', async (event) => {
     submitButton.disabled = false;
   }
 });
-dataForm.addEventListener('submit', async (event) => {
+dataForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const data = new FormData(dataForm);
   const submitButton = dataForm.querySelector('button[type="submit"]');
@@ -2260,26 +2268,26 @@ dataForm.addEventListener('submit', async (event) => {
     submitButton.disabled = false;
   }
 });
-document.getElementById('menuToggle').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('open'));
-document.getElementById('notificationButton').addEventListener('click', openNotificationModal);
-searchToggle.addEventListener('click', () => {
+document.getElementById('menuToggle')?.addEventListener('click', () => document.getElementById('sidebar')?.classList.toggle('open'));
+document.getElementById('notificationButton')?.addEventListener('click', openNotificationModal);
+searchToggle?.addEventListener('click', () => {
   if (!window.matchMedia('(max-width: 780px)').matches) {
-    globalSearch.focus();
+    globalSearch?.focus();
     return;
   }
-  const isOpen = globalSearchBox.classList.toggle('open');
+  const isOpen = globalSearchBox?.classList.toggle('open');
   searchToggle.setAttribute('aria-expanded', String(isOpen));
   if (isOpen) {
-    globalSearch.focus();
+    globalSearch?.focus();
   } else {
-    globalSearch.value = '';
+    if (globalSearch) globalSearch.value = '';
     searchTerm = '';
-    searchResults.hidden = true;
+    if (searchResults) searchResults.hidden = true;
     render();
   }
 });
 
-globalSearch.addEventListener('input', (event) => {
+globalSearch?.addEventListener('input', (event) => {
   renderGlobalSearchResults(event.target.value);
 });
 document.addEventListener('keydown', (event) => {
@@ -2293,31 +2301,29 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     keyboardPage.click();
   }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+  if (globalSearch && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
     if (window.matchMedia('(max-width: 780px)').matches) {
-      globalSearchBox.classList.add('open');
-      searchToggle.setAttribute('aria-expanded', 'true');
+      globalSearchBox?.classList.add('open');
+      searchToggle?.setAttribute('aria-expanded', 'true');
     }
     globalSearch.focus();
     renderGlobalSearchResults(globalSearch.value);
   }
-  if (event.key === 'Escape' && !searchResults.hidden) {
+  if (event.key === 'Escape' && searchResults && !searchResults.hidden) {
     searchResults.hidden = true;
-    globalSearch.blur();
+    globalSearch?.blur();
   }
-  if (event.key === 'Escape' && modal.classList.contains('open')) closeModal();
-  if (event.key === 'Escape' && patientModal.classList.contains('open')) closePatientModal();
-  if (event.key === 'Escape' && dataModal.classList.contains('open')) closeDataModal();
-  if (event.key === 'Escape' && detailModal.classList.contains('open')) closeDetailModal();
-  if (event.key === 'Escape' && notificationModal.classList.contains('open')) closeNotificationModal();
-  if (event.key === 'Escape' && profileModal.classList.contains('open')) closeProfileModal();
+  if (event.key === 'Escape' && modal?.classList.contains('open')) closeModal();
+  if (event.key === 'Escape' && patientModal?.classList.contains('open')) closePatientModal();
+  if (event.key === 'Escape' && dataModal?.classList.contains('open')) closeDataModal();
+  if (event.key === 'Escape' && detailModal?.classList.contains('open')) closeDetailModal();
+  if (event.key === 'Escape' && notificationModal?.classList.contains('open')) closeNotificationModal();
+  if (event.key === 'Escape' && profileModal?.classList.contains('open')) closeProfileModal();
 });
 
 applyPreferences();
 const publicBookingCard = document.getElementById('publicBookingCard');
-const publicBookingToggle = document.getElementById('publicBookingToggle');
-const publicBookingBack = document.getElementById('publicBookingBack');
 const publicBookingForm = document.getElementById('publicBookingForm');
 const publicBookingMessage = document.getElementById('publicBookingMessage');
 const publicHospitalList = document.getElementById('publicHospitalList');
@@ -2332,8 +2338,8 @@ let publicHospitalFilter = 'all';
 
 function showPatientAuthView(mode = 'login', message = '') {
   patientAuthMode = mode;
-  authScreen.hidden = false;
-  appShell.hidden = true;
+  if (authScreen) authScreen.hidden = false;
+  if (appShell) appShell.hidden = true;
   if (authCardStage) authCardStage.hidden = true;
   if (publicBookingCard) publicBookingCard.hidden = true;
   if (patientAuthStage) patientAuthStage.hidden = false;
@@ -2358,10 +2364,6 @@ function showPatientAuthView(mode = 'login', message = '') {
   if (patientAuthMessage) {
     patientAuthMessage.hidden = !message;
     patientAuthMessage.textContent = message;
-  }
-  if (portalStaffLoginBtn) {
-    portalStaffLoginBtn.textContent = 'Hospital staff login';
-    portalStaffLoginBtn.dataset.viewMode = 'login';
   }
 }
 
@@ -2465,20 +2467,18 @@ async function handlePatientLogout() {
 }
 
 function showPublicBookingView() {
-  authScreen.hidden = false;
-  appShell.hidden = true;
+  if (!publicBookingCard) return;
+  if (authScreen) authScreen.hidden = false;
+  if (appShell) appShell.hidden = true;
   if (authCardStage) authCardStage.hidden = true;
   if (patientAuthStage) patientAuthStage.hidden = true;
-  const adminCard = authScreen.querySelector('#authCardStage .auth-card');
+  const adminCard = authScreen?.querySelector('#authCardStage .auth-card');
   if (adminCard) adminCard.hidden = true;
-  if (portalStaffLoginBtn) {
-    portalStaffLoginBtn.textContent = 'Hospital staff login';
-    portalStaffLoginBtn.dataset.viewMode = 'login';
-  }
   publicBookingCard.hidden = false;
-  const dateField = publicBookingForm.elements.date;
-  dateField.min = localDateISO();
-  if (!dateField.value) dateField.value = localDateISO();
+  if (publicBookingForm?.elements.date) {
+    publicBookingForm.elements.date.min = localDateISO();
+    if (!publicBookingForm.elements.date.value) publicBookingForm.elements.date.value = localDateISO();
+  }
   loadPublicHospitals();
   checkPatientAuthentication();
 }
@@ -2627,19 +2627,6 @@ async function loadPublicDoctors(hospitalId) {
   }
 }
 
-portalStaffLoginBtn?.addEventListener('click', () => {
-  if (portalStaffLoginBtn.dataset.viewMode === 'portal') {
-    showPublicBookingView();
-  } else {
-    setAuthMode('login');
-  }
-});
-publicBookingToggle?.addEventListener('click', () => {
-  showPublicBookingView();
-});
-publicBookingBack?.addEventListener('click', () => {
-  setAuthMode('login');
-});
 publicHospitalSearch?.addEventListener('input', renderPublicHospitalDirectory);
 document.querySelectorAll('[data-hospital-filter]').forEach((button) => {
   button.addEventListener('click', () => {
@@ -2660,12 +2647,8 @@ publicHospitalList?.addEventListener('click', (event) => {
     document.getElementById('publicBookingPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 });
-publicBookingForm.elements.hospitalId.addEventListener('change', (event) => {
-  loadPublicDoctors(event.target.value);
-  updateSelectedHospitalBanner(event.target.value);
-  renderPublicHospitalDirectory();
-});
 function syncPublicAppointmentTypeFields() {
+  if (!publicBookingForm) return;
   const emergency = publicBookingForm.elements.appointmentType.value === 'emergency';
   publicBookingForm.elements.date.parentElement.hidden = emergency;
   publicBookingForm.elements.time.parentElement.hidden = emergency;
@@ -2673,27 +2656,32 @@ function syncPublicAppointmentTypeFields() {
   publicBookingForm.elements.time.required = !emergency;
 }
 
-publicBookingForm.elements.appointmentType.addEventListener('change', () => {
-  updatePublicDoctorDropdown();
-  syncPublicAppointmentTypeFields();
-});
-
-publicDoctorList?.addEventListener('click', (event) => {
-  const btn = event.target.closest('[data-book-doctor]');
-  if (!btn) return;
-  const doctorId = btn.dataset.bookDoctor;
-  const serviceType = btn.dataset.doctorType || 'appointment';
-  publicBookingForm.elements.appointmentType.value = serviceType;
-  updatePublicDoctorDropdown();
-  syncPublicAppointmentTypeFields();
-  publicBookingForm.elements.doctorId.value = doctorId;
-  if (window.matchMedia('(max-width: 900px)').matches) {
-    document.getElementById('publicBookingPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  } else {
-    publicBookingForm.elements.patient.focus();
-  }
-});
-publicBookingForm.addEventListener('submit', async (event) => {
+if (publicBookingForm) {
+  publicBookingForm.elements.hospitalId?.addEventListener('change', (event) => {
+    loadPublicDoctors(event.target.value);
+    updateSelectedHospitalBanner(event.target.value);
+    renderPublicHospitalDirectory();
+  });
+  publicBookingForm.elements.appointmentType?.addEventListener('change', () => {
+    updatePublicDoctorDropdown();
+    syncPublicAppointmentTypeFields();
+  });
+  publicDoctorList?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-book-doctor]');
+    if (!btn) return;
+    const doctorId = btn.dataset.bookDoctor;
+    const serviceType = btn.dataset.doctorType || 'appointment';
+    publicBookingForm.elements.appointmentType.value = serviceType;
+    updatePublicDoctorDropdown();
+    syncPublicAppointmentTypeFields();
+    publicBookingForm.elements.doctorId.value = doctorId;
+    if (window.matchMedia('(max-width: 900px)').matches) {
+      document.getElementById('publicBookingPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      publicBookingForm.elements.patient.focus();
+    }
+  });
+  publicBookingForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const submitButton = publicBookingForm.querySelector('button[type="submit"]');
   submitButton.disabled = true;
@@ -2733,6 +2721,7 @@ publicBookingForm.addEventListener('submit', async (event) => {
     submitButton.disabled = false;
   }
 });
+}
 portalPatientAuthBtn?.addEventListener('click', () => {
   if (patientProfile) {
     showPublicBookingView();

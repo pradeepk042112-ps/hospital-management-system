@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f2f4f7" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <title>ArogyaDesk | Patient OPD &amp; Appointment Portal</title>
+  <link rel="stylesheet" href="style.css?v=separate-portals-20261207" />
+  <script src="script.js?v=separate-portals-20261207" defer></script>
+</head>
+<body data-portal="patient">
+  <main class="auth-screen" id="authScreen" aria-labelledby="patientPortalHeading">
+    <header class="portal-topbar">
+      <div class="portal-topbar-inner">
+        <a class="brand" href="/" aria-label="ArogyaDesk Home">
+          <span class="brand-mark" aria-hidden="true">+</span>
+          <span>Arogya<span class="brand-light">Desk</span><small>PATIENT OPD PORTAL</small></span>
+        </a>
+        <div class="portal-topbar-actions">
+          <button class="button button-primary" id="portalPatientAuthBtn" type="button">Patient login</button>
+          <a class="button button-quiet" href="/staff">Hospital staff portal</a>
+        </div>
+      </div>
+    </header>
+
+    <div class="auth-card-stage" id="patientAuthStage" hidden>
+      <section class="auth-card">
+        <span class="eyebrow" id="patientAuthEyebrow">PATIENT PORTAL ACCESS</span>
+        <h1 id="patientAuthTitle">Patient sign in</h1>
+        <p class="auth-intro" id="patientAuthIntro">Sign in with your mobile number or email to view and manage your hospital appointments.</p>
+        <p class="auth-message" id="patientAuthMessage" role="status" aria-live="polite" hidden></p>
+        <form id="patientAuthForm">
+          <label class="form-field" id="patientAuthNameField" hidden>Full name<input name="name" maxlength="100" autocomplete="name" placeholder="e.g. Aanya Sharma" /></label>
+          <label class="form-field" id="patientAuthIdentifierField"><span id="patientAuthIdentifierLabel">Mobile number or email</span><input name="identifier" required maxlength="150" placeholder="9876543210 or patient@example.com" /></label>
+          <label class="form-field" id="patientAuthEmailField" hidden>Email address (optional)<input name="email" type="email" maxlength="150" autocomplete="email" placeholder="patient@example.com" /></label>
+          <label class="form-field">Password<input name="password" type="password" required minlength="6" maxlength="200" autocomplete="current-password" placeholder="Minimum 6 characters" /></label>
+          <button class="button button-primary auth-submit" id="patientAuthSubmit" type="submit">Sign in</button>
+        </form>
+        <div class="auth-links">
+          <button class="auth-mode-toggle" id="patientAuthModeToggle" type="button">New patient? Create an account</button>
+          <button class="auth-mode-toggle" id="patientAuthBackBtn" type="button">Back to hospital directory</button>
+        </div>
+        <p class="auth-footnote">You can book appointments without signing in, or sign in to keep a history of all hospital visits.</p>
+      </section>
+    </div>
+
+    <section class="public-portal" id="publicBookingCard">
+      <div class="portal-intro-bar">
+        <div>
+          <span class="eyebrow">DEDICATED PATIENT PORTAL</span>
+          <h1 id="patientPortalHeading">Hospital Directory &amp; Appointment Registration</h1>
+          <p class="auth-intro">Browse registered Government and Private hospitals below, compare OPD fees, and book an appointment.</p>
+        </div>
+        <div class="portal-filter-row">
+          <div class="portal-filter-tabs" role="group" aria-label="Filter hospitals by category">
+            <button type="button" class="portal-filter-btn active" data-hospital-filter="all">All Hospitals</button>
+            <button type="button" class="portal-filter-btn" data-hospital-filter="government">Government Hospitals</button>
+            <button type="button" class="portal-filter-btn" data-hospital-filter="private">Private Hospitals</button>
+          </div>
+          <label class="portal-search-box">
+            <span>Search</span>
+            <input id="publicHospitalSearch" type="search" placeholder="Hospital name or city..." aria-label="Search hospitals" />
+          </label>
+        </div>
+      </div>
+
+      <div class="portal-grid">
+        <div class="portal-directory-col">
+          <div class="hospital-directory" id="publicHospitalList">
+            <div class="panel empty-state">Loading registered hospitals...</div>
+          </div>
+          <section class="panel public-doctors-section" id="publicDoctorsSection">
+            <div class="panel-header">
+              <div>
+                <h3 id="publicDoctorsHeading">Doctors at Selected Hospital</h3>
+                <p id="publicDoctorsSubtitle">Select a hospital above to view its OPD &amp; Emergency doctors.</p>
+              </div>
+            </div>
+            <div class="public-doctor-grid" id="publicDoctorList">
+              <div class="empty-state">Loading doctors...</div>
+            </div>
+          </section>
+        </div>
+
+        <aside class="public-booking-panel" id="publicBookingPanel">
+          <span class="eyebrow">OPD &amp; EMERGENCY BOOKING</span>
+          <h2>Book a hospital visit</h2>
+          <p class="auth-intro">Choose a hospital from the directory or dropdown and fill patient details.</p>
+          <div class="patient-session-bar" id="patientSessionBar" hidden></div>
+          <div class="selected-hospital-banner" id="publicSelectedHospitalBanner" hidden></div>
+          <form id="publicBookingForm">
+            <label class="form-field">Hospital<select name="hospitalId" required><option value="">Loading hospitals...</option></select></label>
+            <label class="form-field">Service type<select name="appointmentType" required><option value="appointment">Scheduled OPD appointment</option><option value="emergency">Emergency / immediate care</option></select></label>
+            <label class="form-field">Doctor<select name="doctorId" required><option value="">Select a hospital first</option></select></label>
+            <label class="form-field">Patient full name<input name="patient" required maxlength="150" placeholder="Enter full name" /></label>
+            <label class="form-field">Mobile number (optional)<input name="patientPhone" type="tel" maxlength="20" autocomplete="tel" placeholder="9876543210" /></label>
+            <div class="form-row">
+              <label class="form-field">Preferred date<input name="date" type="date" required /></label>
+              <label class="form-field">Preferred time<input name="time" type="time" required /></label>
+            </div>
+            <p class="auth-message" id="publicBookingMessage" role="status" aria-live="polite" hidden></p>
+            <button class="button button-primary auth-submit" type="submit">Submit booking</button>
+            <button class="button button-quiet public-back-button" id="publicBookingPatientLoginBtn" type="button">Patient login / track my bookings</button>
+            <a class="button button-quiet public-back-button" href="/staff">Hospital staff / founder portal</a>
+          </form>
+        </aside>
+      </div>
+
+      <section class="panel table-panel patient-bookings-panel" id="patientBookingsSection" hidden>
+        <div class="panel-header">
+          <div>
+            <h3>My Booked Appointments</h3>
+            <p id="patientBookingsSummary">Your registered hospital visits</p>
+          </div>
+          <button type="button" class="button button-quiet" id="patientLogoutBtn">Sign out</button>
+        </div>
+        <div id="patientBookingsList" class="table-wrap"></div>
+      </section>
+
+      <footer class="portal-footer">
+        <span>ArogyaDesk Patient Portal</span>
+        <span>Registered Government &amp; Private Hospitals · OPD &amp; Emergency Registration</span>
+      </footer>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
