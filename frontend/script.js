@@ -2091,6 +2091,10 @@ const publicBookingBack = document.getElementById('publicBookingBack');
 const publicBookingForm = document.getElementById('publicBookingForm');
 const publicBookingMessage = document.getElementById('publicBookingMessage');
 const publicHospitalList = document.getElementById('publicHospitalList');
+const publicDoctorList = document.getElementById('publicDoctorList');
+const publicDoctorsHeading = document.getElementById('publicDoctorsHeading');
+const publicDoctorsSubtitle = document.getElementById('publicDoctorsSubtitle');
+let publicDoctorsCache = [];
 const publicHospitalSearch = document.getElementById('publicHospitalSearch');
 const publicSelectedHospitalBanner = document.getElementById('publicSelectedHospitalBanner');
 let publicHospitalsCache = [];
@@ -2321,24 +2325,75 @@ async function loadPublicHospitals() {
   }
 }
 
-async function loadPublicDoctors(hospitalId) {
+function renderPublicDoctorsDirectory(hospitalName = '') {
+  if (!publicDoctorList) return;
+  if (publicDoctorsHeading) {
+    publicDoctorsHeading.textContent = hospitalName ? `Doctors at ${hospitalName}` : 'Doctors at Selected Hospital';
+  }
+  if (publicDoctorsSubtitle) {
+    publicDoctorsSubtitle.textContent = publicDoctorsCache.length
+      ? `${publicDoctorsCache.length} consulting doctors available (OPD & Emergency)`
+      : 'Select a hospital above to view its doctors.';
+  }
+  if (!publicDoctorsCache.length) {
+    publicDoctorList.innerHTML = '<div class="empty-state">No doctors listed for this hospital yet.</div>';
+    return;
+  }
+  publicDoctorList.innerHTML = publicDoctorsCache.map((doctor) => {
+    const isEmergency = doctor.service_type === 'emergency';
+    const feeNum = Number(doctor.consultation_fee || 0);
+    const feeLabel = feeNum === 0 ? 'Free' : `₹${feeNum.toLocaleString('en-IN')}`;
+    return `<article class="public-doctor-card">
+      <div class="public-doctor-card-head">
+        ${avatar(doctor.initials || initialsFor(doctor.name), doctor.color || 'mint')}
+        <div>
+          <h4>${safe(doctor.name)}</h4>
+          <p>${safe(doctor.department)} · ${safe(doctor.experience || 'Specialist')}</p>
+        </div>
+      </div>
+      <div class="doctor-card-tags">
+        <span class="${isEmergency ? 'tag-emergency' : 'tag-opd'}" style="margin-left:0">${isEmergency ? 'Emergency' : 'OPD'}</span>
+        <span class="tag-opd">Fee: ${safe(feeLabel)}</span>
+        <span class="availability ${doctor.status === 'Available' ? '' : 'busy'}" style="margin-left:auto">${safe(doctor.status)}</span>
+      </div>
+      <div class="public-doctor-card-foot">
+        <span>${safe(doctor.patients ?? 0)} visits</span>
+        <button type="button" class="button button-quiet" data-book-doctor="${doctor.id}" data-doctor-type="${safe(doctor.service_type || 'appointment')}">Select doctor</button>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+function updatePublicDoctorDropdown() {
   const doctorField = publicBookingForm.elements.doctorId;
   const appointmentType = publicBookingForm.elements.appointmentType.value;
+  const matchingDoctors = publicDoctorsCache.filter((doctor) => (doctor.service_type || 'appointment') === appointmentType);
+  doctorField.innerHTML = '<option value="">Select a doctor</option>' + matchingDoctors.map((doctor) => {
+    const feeNum = Number(doctor.consultation_fee || 0);
+    const feeLabel = feeNum === 0 ? 'Free' : `₹${feeNum.toLocaleString('en-IN')}`;
+    return `<option value="${doctor.id}">${safe(doctor.name)} · ${safe(doctor.department)} · ${feeLabel}</option>`;
+  }).join('');
+}
+
+async function loadPublicDoctors(hospitalId) {
+  const doctorField = publicBookingForm.elements.doctorId;
   doctorField.innerHTML = '<option value="">Loading doctors...</option>';
+  if (publicDoctorList) publicDoctorList.innerHTML = '<div class="empty-state">Loading doctors...</div>';
   if (!hospitalId) {
+    publicDoctorsCache = [];
     doctorField.innerHTML = '<option value="">Select a hospital first</option>';
+    renderPublicDoctorsDirectory('');
     return;
   }
   try {
     const result = await apiRequest(`public/hospitals/${encodeURIComponent(hospitalId)}/doctors`);
-    const matchingDoctors = result.doctors.filter((doctor) => (doctor.service_type || 'appointment') === appointmentType);
-    doctorField.innerHTML = '<option value="">Select a doctor</option>' + matchingDoctors.map((doctor) => {
-      const feeNum = Number(doctor.consultation_fee || 0);
-      const feeLabel = feeNum === 0 ? 'Free' : `₹${feeNum.toLocaleString('en-IN')}`;
-      return `<option value="${doctor.id}">${safe(doctor.name)} · ${safe(doctor.department)} · ${feeLabel}</option>`;
-    }).join('');
+    publicDoctorsCache = Array.isArray(result.doctors) ? result.doctors : [];
+    updatePublicDoctorDropdown();
+    renderPublicDoctorsDirectory(result.hospital?.name || '');
   } catch (error) {
+    publicDoctorsCache = [];
     doctorField.innerHTML = '<option value="">Doctors unavailable</option>';
+    if (publicDoctorList) publicDoctorList.innerHTML = '<div class="empty-state">Doctors unavailable.</div>';
   }
 }
 
@@ -2380,13 +2435,33 @@ publicBookingForm.elements.hospitalId.addEventListener('change', (event) => {
   updateSelectedHospitalBanner(event.target.value);
   renderPublicHospitalDirectory();
 });
-publicBookingForm.elements.appointmentType.addEventListener('change', () => {
-  loadPublicDoctors(publicBookingForm.elements.hospitalId.value);
+function syncPublicAppointmentTypeFields() {
   const emergency = publicBookingForm.elements.appointmentType.value === 'emergency';
   publicBookingForm.elements.date.parentElement.hidden = emergency;
   publicBookingForm.elements.time.parentElement.hidden = emergency;
   publicBookingForm.elements.date.required = !emergency;
   publicBookingForm.elements.time.required = !emergency;
+}
+
+publicBookingForm.elements.appointmentType.addEventListener('change', () => {
+  updatePublicDoctorDropdown();
+  syncPublicAppointmentTypeFields();
+});
+
+publicDoctorList?.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-book-doctor]');
+  if (!btn) return;
+  const doctorId = btn.dataset.bookDoctor;
+  const serviceType = btn.dataset.doctorType || 'appointment';
+  publicBookingForm.elements.appointmentType.value = serviceType;
+  updatePublicDoctorDropdown();
+  syncPublicAppointmentTypeFields();
+  publicBookingForm.elements.doctorId.value = doctorId;
+  if (window.matchMedia('(max-width: 900px)').matches) {
+    document.getElementById('publicBookingPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else {
+    publicBookingForm.elements.patient.focus();
+  }
 });
 publicBookingForm.addEventListener('submit', async (event) => {
   event.preventDefault();

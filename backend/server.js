@@ -1305,21 +1305,47 @@ const defaultDepartments = [
 ];
 
 const defaultDoctors = [
-  ['Dr. Arjun Mehta', 'Cardiology', 'AM', 'mint', 24, 'Available', '12 years'],
-  ['Dr. Priya Nair', 'Neurology', 'PN', 'blue', 18, 'Available', '9 years'],
-  ['Dr. Kabir Rao', 'Orthopedics', 'KR', 'peach', 21, 'In consultation', '15 years'],
-  ['Dr. Sara Khan', 'General Medicine', 'SK', 'lavender', 16, 'Available', '8 years'],
-  ['Dr. Neha Kapoor', 'Dermatology', 'NK', 'rose', 20, 'In consultation', '11 years'],
-  ['Dr. Vikram Shah', 'Pediatrics', 'VS', 'blue', 14, 'Available', '7 years']
+  ['Dr. Arjun Mehta', 'Cardiology', 'AM', 'mint', 24, 'Available', '12 years', 'emergency', 500],
+  ['Dr. Ritu Malhotra', 'Cardiology', 'RM', 'rose', 19, 'Available', '10 years', 'appointment', 400],
+  ['Dr. Priya Nair', 'Neurology', 'PN', 'blue', 18, 'Available', '9 years', 'appointment', 450],
+  ['Dr. Kabir Rao', 'Orthopedics', 'KR', 'peach', 21, 'In consultation', '15 years', 'appointment', 350],
+  ['Dr. Sara Khan', 'General Medicine', 'SK', 'lavender', 16, 'Available', '8 years', 'appointment', 300],
+  ['Dr. Sameer Kulkarni', 'General Medicine', 'SK', 'blue', 22, 'Available', '11 years', 'emergency', 500],
+  ['Dr. Neha Kapoor', 'Dermatology', 'NK', 'rose', 20, 'In consultation', '11 years', 'appointment', 350],
+  ['Dr. Vikram Shah', 'Pediatrics', 'VS', 'blue', 14, 'Available', '7 years', 'appointment', 300]
 ];
 
 const defaultGovDoctors = [
-  ['Dr. S. K. Tiwari', 'General Medicine', 'ST', 'blue', 42, 'Available', '16 years'],
-  ['Dr. Rajeshwari Devi', 'Pediatrics', 'RD', 'mint', 38, 'Available', '14 years'],
-  ['Dr. R. P. Verma', 'Orthopedics', 'RV', 'peach', 31, 'Available', '18 years'],
-  ['Dr. Anjali Mishra', 'Cardiology', 'AM', 'lavender', 29, 'Available', '12 years'],
-  ['Dr. Farhan Ahmad', 'Neurology', 'FA', 'blue', 24, 'In consultation', '11 years'],
-  ['Dr. Sunita Yadav', 'Dermatology', 'SY', 'rose', 27, 'Available', '9 years']
+  ['Dr. S. K. Tiwari', 'General Medicine', 'ST', 'blue', 42, 'Available', '16 years', 'emergency', 0],
+  ['Dr. Alok Chaturvedi', 'General Medicine', 'AC', 'mint', 36, 'Available', '11 years', 'appointment', 20],
+  ['Dr. Rajeshwari Devi', 'Pediatrics', 'RD', 'mint', 38, 'Available', '14 years', 'appointment', 20],
+  ['Dr. R. P. Verma', 'Orthopedics', 'RV', 'peach', 31, 'Available', '18 years', 'appointment', 20],
+  ['Dr. Anjali Mishra', 'Cardiology', 'AM', 'lavender', 29, 'Available', '12 years', 'appointment', 20],
+  ['Dr. Pradeep Maurya', 'Cardiology', 'PM', 'rose', 25, 'Available', '10 years', 'emergency', 0],
+  ['Dr. Farhan Ahmad', 'Neurology', 'FA', 'blue', 24, 'In consultation', '11 years', 'appointment', 20],
+  ['Dr. Sunita Yadav', 'Dermatology', 'SY', 'rose', 27, 'Available', '9 years', 'appointment', 20]
+];
+
+const kgmuDoctors = [
+  ['Prof. R. K. Dixit', 'Cardiology', 'RD', 'mint', 64, 'Available', '22 years', 'appointment', 20],
+  ['Dr. Shalini Gupta', 'Cardiology', 'SG', 'rose', 41, 'Available', '14 years', 'emergency', 0],
+  ['Prof. A. K. Verma', 'Neurology', 'AV', 'blue', 52, 'Available', '19 years', 'appointment', 20],
+  ['Dr. Mohd. Tariq', 'Orthopedics', 'MT', 'peach', 48, 'In consultation', '15 years', 'appointment', 20],
+  ['Dr. Pooja Rastogi', 'Pediatrics', 'PR', 'lavender', 55, 'Available', '13 years', 'appointment', 20],
+  ['Dr. Neetu Verma', 'Dermatology', 'NV', 'rose', 39, 'Available', '11 years', 'appointment', 20],
+  ['Dr. Vivek Agarwal', 'General Medicine', 'VA', 'blue', 73, 'Available', '17 years', 'emergency', 0],
+  ['Dr. Ashish Tandon', 'General Medicine', 'AT', 'mint', 58, 'Available', '12 years', 'appointment', 20]
+];
+
+const bhuDoctors = [
+  ['Prof. O. P. Upadhyay', 'Cardiology', 'OU', 'mint', 59, 'Available', '21 years', 'appointment', 20],
+  ['Dr. Kavita Rai', 'Cardiology', 'KR', 'rose', 37, 'Available', '13 years', 'emergency', 0],
+  ['Dr. Saurabh Rai', 'Neurology', 'SR', 'blue', 45, 'Available', '15 years', 'appointment', 20],
+  ['Dr. Arvind Dubey', 'Orthopedics', 'AD', 'peach', 49, 'In consultation', '16 years', 'appointment', 20],
+  ['Dr. Vandana Tripathi', 'Pediatrics', 'VT', 'lavender', 53, 'Available', '14 years', 'appointment', 20],
+  ['Dr. Reena Jaiswal', 'Dermatology', 'RJ', 'rose', 34, 'Available', '10 years', 'appointment', 20],
+  ['Dr. Manoj Pandey', 'General Medicine', 'MP', 'blue', 68, 'Available', '18 years', 'emergency', 0],
+  ['Dr. Harshvardhan Singh', 'General Medicine', 'HS', 'mint', 44, 'Available', '11 years', 'appointment', 20]
 ];
 
 const defaultInvoices = [
@@ -1505,9 +1531,10 @@ function startAppointmentSmsWorker() {
 
 async function seedHospitalDefaults(connection, hospitalId) {
   const [[hospitalRow]] = await connection.query(
-    'SELECT hospital_type FROM hospitals WHERE id = ? LIMIT 1',
+    'SELECT name, hospital_type FROM hospitals WHERE id = ? LIMIT 1',
     [hospitalId]
   );
+  const hospitalName = String(hospitalRow?.name || '');
   const isGov = hospitalRow?.hospital_type === 'government';
 
   const [[departmentStats]] = await connection.query(
@@ -1523,42 +1550,26 @@ async function seedHospitalDefaults(connection, hospitalId) {
     }
   }
 
-  const [[doctorStats]] = await connection.query(
-    'SELECT COUNT(*) AS total FROM doctors WHERE hospital_id = ?',
+  const [departmentRows] = await connection.query(
+    'SELECT id, name FROM departments WHERE hospital_id = ?',
     [hospitalId]
   );
-  if (Number(doctorStats.total) === 0) {
-    const [departmentRows] = await connection.query(
-      'SELECT id, name FROM departments WHERE hospital_id = ?',
-      [hospitalId]
-    );
-    const departmentIds = new Map(departmentRows.map((department) => [department.name, department.id]));
-    const roster = isGov ? defaultGovDoctors : defaultDoctors;
-    for (const [name, department, initials, color, patients, status, experience] of roster) {
-      const departmentId = departmentIds.get(department);
-      if (!departmentId) continue;
-      await connection.execute(`
-        INSERT INTO doctors (hospital_id, name, department_id, initials, color, patient_count, status, experience)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `, [hospitalId, name, departmentId, initials, color, patients, status, experience]);
-    }
-  }
+  const departmentIds = new Map(departmentRows.map((department) => [department.name, department.id]));
+  const roster = hospitalName.includes('KGMU')
+    ? kgmuDoctors
+    : hospitalName.includes('BHU')
+      ? bhuDoctors
+      : isGov
+        ? defaultGovDoctors
+        : defaultDoctors;
 
-  const [[emergencyStats]] = await connection.query(
-    "SELECT COUNT(*) AS total FROM doctors WHERE hospital_id = ? AND service_type = 'emergency'",
-    [hospitalId]
-  );
-  if (Number(emergencyStats.total) === 0) {
-    const opdFee = isGov ? 20 : 300;
-    const emergFee = isGov ? 0 : 500;
-    await connection.execute(
-      'UPDATE doctors SET consultation_fee = CASE WHEN consultation_fee = 0 THEN ? ELSE consultation_fee END WHERE hospital_id = ?',
-      [opdFee, hospitalId]
-    );
-    await connection.execute(
-      "UPDATE doctors SET service_type = 'emergency', consultation_fee = CASE WHEN consultation_fee IN (0, 20, 300) THEN ? ELSE consultation_fee END WHERE id = (SELECT id FROM (SELECT id FROM doctors WHERE hospital_id = ? AND status = 'Available' ORDER BY id ASC LIMIT 1) emergency_doctor)",
-      [emergFee, hospitalId]
-    );
+  for (const [name, department, initials, color, patients, status, experience, serviceType, fee] of roster) {
+    const departmentId = departmentIds.get(department);
+    if (!departmentId) continue;
+    await connection.execute(`
+      INSERT IGNORE INTO doctors (hospital_id, name, department_id, initials, color, patient_count, status, experience, service_type, consultation_fee)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, [hospitalId, name, departmentId, initials, color, patients, status, experience, serviceType, fee]);
   }
 }
 

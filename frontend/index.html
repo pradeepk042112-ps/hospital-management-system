@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>CarePoint | Clinical &amp; Hospital Operations</title>
-  <link rel="stylesheet" href="style.css?v=patient-login-kgmu-20261207" />
-  <script src="script.js?v=patient-login-kgmu-20261207" defer></script>
+  <link rel="stylesheet" href="style.css?v=doctors-kgmu-bhu-20261207" />
+  <script src="script.js?v=doctors-kgmu-bhu-20261207" defer></script>
 </head>
 <body>
   <main class="auth-screen" id="authScreen" aria-labelledby="authTitle">
@@ -116,6 +116,17 @@
           <div class="hospital-directory" id="publicHospitalList">
             <div class="panel empty-state">Loading registered hospitals...</div>
           </div>
+          <section class="panel public-doctors-section" id="publicDoctorsSection">
+            <div class="panel-header">
+              <div>
+                <h3 id="publicDoctorsHeading">Doctors at Selected Hospital</h3>
+                <p id="publicDoctorsSubtitle">Select a hospital above to view its OPD &amp; Emergency doctors.</p>
+              </div>
+            </div>
+            <div class="public-doctor-grid" id="publicDoctorList">
+              <div class="empty-state">Loading doctors...</div>
+            </div>
+          </section>
         </div>
 
         <aside class="public-booking-panel" id="publicBookingPanel">
