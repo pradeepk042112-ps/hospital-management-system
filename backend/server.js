@@ -106,7 +106,10 @@ async function ensureAuthTables() {
       }
       await db.query(
         'INSERT IGNORE INTO hospitals (id, name, hospital_type, address, city, state, phone) VALUES (1, ?, ?, ?, ?, ?, ?)',
-        ['CarePoint Hospital', 'private', 'Sector 18, Link Road', 'Noida', 'Uttar Pradesh', '0120-4102200']
+        ['Metro Multi-Specialty Hospital', 'private', 'Sector 18, Link Road', 'Noida', 'Uttar Pradesh', '0120-4102200']
+      );
+      await db.query(
+        "UPDATE hospitals SET name = 'Metro Multi-Specialty Hospital' WHERE id = 1 AND name = 'CarePoint Hospital'"
       );
       await db.query(
         'UPDATE hospitals SET address = ?, city = ?, state = ?, phone = ? WHERE id = 1 AND city IS NULL',
@@ -977,7 +980,7 @@ app.get('/api/public/hospitals/:hospitalId/doctors', async (req, res) => {
 });
 
 app.get('/api/public/health', (req, res) => {
-  res.json({ success: true, service: 'CarePoint Patient Booking' });
+  res.json({ success: true, service: 'ArogyaDesk Hospital & OPD Portal' });
 });
 
 app.get('/api/public/patient/status', async (req, res) => {
@@ -2342,7 +2345,7 @@ try {
       doctor, department, appointmentType, doctorRows[0].consultation_fee, bookingDate, `${bookingTime}:00`]);
 
   if (smsConsent) {
-    const confirmationBody = `CarePoint: Appointment with ${doctor} (${department}) booked for ${bookingDate} at ${bookingTime}. Reference ${appointmentCode}.`;
+    const confirmationBody = `ArogyaDesk: Appointment with ${doctor} (${department}) booked for ${bookingDate} at ${bookingTime}. Reference ${appointmentCode}.`;
     const [confirmationResult] = await connection.execute(`
       INSERT INTO appointment_sms_notifications
         (appointment_id, notification_type, to_phone, message_body, scheduled_at, status)
@@ -2356,7 +2359,7 @@ try {
     );
     reminderScheduled = Number(reminderWindow.reminderEligible) === 1;
     if (reminderScheduled) {
-      const reminderBody = `CarePoint reminder: Appointment with ${doctor} (${department}) is on ${bookingDate} at ${bookingTime}. Reference ${appointmentCode}.`;
+      const reminderBody = `ArogyaDesk reminder: Appointment with ${doctor} (${department}) is on ${bookingDate} at ${bookingTime}. Reference ${appointmentCode}.`;
       await connection.execute(`
         INSERT INTO appointment_sms_notifications
           (appointment_id, notification_type, to_phone, message_body, scheduled_at, status)

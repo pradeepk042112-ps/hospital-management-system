@@ -1,4 +1,4 @@
-// CarePoint hospital management dashboard
+// ArogyaDesk hospital management dashboard
 // Patient and appointment records are loaded from the hospital backend.
 function localDateISO(date = new Date()) {
   const year = date.getFullYear();
@@ -233,7 +233,7 @@ function dashboardView() {
   const monthlyRevenue = invoices
     .filter((invoice) => invoice.status === 'Paid' && invoice.month === todayISO.slice(0, 7))
     .reduce((total, invoice) => total + Number(invoice.amount || 0), 0);
-  const hospitalLabel = adminProfile?.hospitalName || 'CarePoint Hospital';
+  const hospitalLabel = adminProfile?.hospitalName || 'Metro Multi-Specialty Hospital';
   const topDoctors = [...doctors].sort((first, second) => second.patients - first.patients).slice(0, 3);
   const doctorsMarkup = doctorsLoading
     ? '<div class="empty-state">Loading doctors...</div>'
@@ -747,7 +747,7 @@ function printRecordSummary(title, subtitle, sections) {
     return;
   }
   const sectionMarkup = sections.map(([heading, value]) => `<section><h2>${safe(heading)}</h2><p>${safe(value || 'Not entered')}</p></section>`).join('');
-  printWindow.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safe(title)}</title><style>body{max-width:760px;margin:40px auto;padding:0 24px;color:#1f2937;font:16px/1.55 Arial,sans-serif}h1{margin-bottom:4px}header{margin-bottom:28px;border-bottom:2px solid #dce5ec;padding-bottom:16px}header p{color:#64748b}section{margin:20px 0;padding:14px 16px;border:1px solid #dce5ec;border-radius:8px;break-inside:avoid}h2{margin:0 0 8px;font-size:14px;color:#31516a}section p{margin:0;white-space:pre-wrap}@media print{body{margin:0 auto;padding:0 12px}}</style></head><body><header><h1>${safe(title)}</h1><p>${safe(subtitle)}</p><small>CarePoint Hospital · Prepared ${safe(new Date().toLocaleString())}</small></header>${sectionMarkup}</body></html>`);
+  printWindow.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safe(title)}</title><style>body{max-width:760px;margin:40px auto;padding:0 24px;color:#1f2937;font:16px/1.55 Arial,sans-serif}h1{margin-bottom:4px}header{margin-bottom:28px;border-bottom:2px solid #dce5ec;padding-bottom:16px}header p{color:#64748b}section{margin:20px 0;padding:14px 16px;border:1px solid #dce5ec;border-radius:8px;break-inside:avoid}h2{margin:0 0 8px;font-size:14px;color:#31516a}section p{margin:0;white-space:pre-wrap}@media print{body{margin:0 auto;padding:0 12px}}</style></head><body><header><h1>${safe(title)}</h1><p>${safe(subtitle)}</p><small>ArogyaDesk Clinical Records · Prepared ${safe(new Date().toLocaleString())}</small></header>${sectionMarkup}</body></html>`);
   printWindow.document.close();
   printWindow.focus();
   window.setTimeout(() => printWindow.print(), 300);
@@ -1025,7 +1025,7 @@ function applyProfile() {
   const name = adminProfile.name || 'Admin User';
   const role = adminProfile.role || 'Administrator';
   const hospitalEyebrow = document.getElementById('hospitalEyebrow');
-  if (hospitalEyebrow) hospitalEyebrow.textContent = (adminProfile.hospitalName || 'CarePoint Hospital').toUpperCase();
+  if (hospitalEyebrow) hospitalEyebrow.textContent = (adminProfile.hospitalName || 'Metro Multi-Specialty Hospital').toUpperCase();
   document.querySelectorAll('.profile-copy strong, .top-profile strong').forEach((element) => { element.textContent = name; });
   document.querySelectorAll('.profile-copy small, .top-profile small').forEach((element) => { element.textContent = role; });
   document.querySelectorAll('.avatar-admin').forEach((element) => { element.textContent = initialsFor(name); });
@@ -2186,7 +2186,7 @@ function openBookingProofWindow(details) {
   }
   const feeNum = Number(details.consultationFee || 0);
   const feeDisplay = feeNum === 0 ? 'Free (Govt Emergency)' : `₹${feeNum.toLocaleString('en-IN')}`;
-  printWindow.document.write(`<html><head><title>Appointment Proof</title><style>body{font-family:Arial,sans-serif;padding:40px;color:#172b4d}h1{color:#0f766e}.proof{border:2px solid #0f766e;border-radius:6px;padding:24px}.row{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:10px 0}.fee{font-size:18px;font-weight:bold}@media print{button{display:none}}</style></head><body><h1>CarePoint Appointment Proof</h1><div class="proof"><div class="row"><span>Reference</span><strong>${safe(details.id)}</strong></div><div class="row"><span>Hospital</span><strong>${safe(details.hospitalName || 'Selected hospital')}</strong></div><div class="row"><span>Patient</span><strong>${safe(details.patient)}</strong></div><div class="row"><span>Service</span><strong>${safe(details.appointmentType === 'emergency' ? 'Emergency care' : 'Scheduled OPD appointment')}</strong></div><div class="row"><span>Doctor</span><strong>${safe(details.doctor)}</strong></div><div class="row"><span>Department</span><strong>${safe(details.department)}</strong></div><div class="row"><span>Date & Time</span><strong>${safe(formatDate(details.date))} · ${safe(formatTime(details.time))}</strong></div><div class="row"><span>Status</span><strong>${safe(details.status)}</strong></div><div class="row"><span>OPD / Minimum charge</span><span class="fee">${safe(feeDisplay)}</span></div></div><p>Present this proof at the hospital reception. This booking is valid only for the named hospital.</p></body></html>`);
+  printWindow.document.write(`<html><head><title>Appointment Proof</title><style>body{font-family:Arial,sans-serif;padding:40px;color:#172b4d}h1{color:#0f766e}.proof{border:2px solid #0f766e;border-radius:6px;padding:24px}.row{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:10px 0}.fee{font-size:18px;font-weight:bold}@media print{button{display:none}}</style></head><body><h1>ArogyaDesk Appointment Proof</h1><div class="proof"><div class="row"><span>Reference</span><strong>${safe(details.id)}</strong></div><div class="row"><span>Hospital</span><strong>${safe(details.hospitalName || 'Selected hospital')}</strong></div><div class="row"><span>Patient</span><strong>${safe(details.patient)}</strong></div><div class="row"><span>Service</span><strong>${safe(details.appointmentType === 'emergency' ? 'Emergency care' : 'Scheduled OPD appointment')}</strong></div><div class="row"><span>Doctor</span><strong>${safe(details.doctor)}</strong></div><div class="row"><span>Department</span><strong>${safe(details.department)}</strong></div><div class="row"><span>Date & Time</span><strong>${safe(formatDate(details.date))} · ${safe(formatTime(details.time))}</strong></div><div class="row"><span>Status</span><strong>${safe(details.status)}</strong></div><div class="row"><span>OPD / Minimum charge</span><span class="fee">${safe(feeDisplay)}</span></div></div><p>Present this proof at the hospital reception. This booking is valid only for the named hospital.</p></body></html>`);
   printWindow.document.close();
   printWindow.focus();
   printWindow.print();
@@ -2283,7 +2283,7 @@ function renderPublicHospitalDirectory() {
   publicHospitalList.innerHTML = filtered.map((hospital) => {
     const isGov = hospital.hospitalType === 'government';
     const isSelected = String(hospital.id) === selectedId;
-    const locationText = [hospital.address, hospital.city, hospital.state].filter(Boolean).join(', ') || 'Location registered on CarePoint';
+    const locationText = [hospital.address, hospital.city, hospital.state].filter(Boolean).join(', ') || 'Registered hospital facility';
     return `<article class="hospital-card${isSelected ? ' selected' : ''}">
       <div class="hospital-card-top">
         <h3>${safe(hospital.name)}</h3>

@@ -1,6 +1,6 @@
 {
-  "name": "CarePoint Patient Booking",
-  "short_name": "CarePoint",
+  "name": "ArogyaDesk Hospital & OPD Portal",
+  "short_name": "ArogyaDesk",
   "description": "Search registered hospitals and book scheduled or emergency appointments.",
   "start_url": "./",
   "display": "standalone",

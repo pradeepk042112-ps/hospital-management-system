@@ -1,7 +1,7 @@
 {
   "name": "hospital-management-system",
   "version": "1.0.0",
-  "description": "CarePoint Hospital Management System",
+  "description": "ArogyaDesk Hospital Management System",
   "main": "server.js",
   "scripts": {
     "start": "node backend/server.js",
