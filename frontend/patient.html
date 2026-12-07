@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>ArogyaDesk | Patient OPD &amp; Appointment Portal</title>
-  <link rel="stylesheet" href="style.css?v=separate-portals-20261207" />
-  <script src="script.js?v=separate-portals-20261207" defer></script>
+  <link rel="stylesheet" href="style.css?v=patient-pay-20261207" />
+  <script src="script.js?v=patient-pay-20261207" defer></script>
 </head>
 <body data-portal="patient">
   <main class="auth-screen" id="authScreen" aria-labelledby="patientPortalHeading">
@@ -102,8 +102,18 @@
               <label class="form-field">Preferred date<input name="date" type="date" required /></label>
               <label class="form-field">Preferred time<input name="time" type="time" required /></label>
             </div>
+            <div class="fee-summary-box" id="publicFeeSummary" hidden></div>
+            <label class="form-field" id="publicPaymentField" hidden>Doctor fee payment
+              <select name="paymentOption">
+                <option value="UPI">Pay Now via UPI / QR</option>
+                <option value="Card">Pay Now via Debit / Credit Card</option>
+                <option value="NetBanking">Pay Now via NetBanking</option>
+                <option value="desk">Pay later at Hospital Desk</option>
+              </select>
+            </label>
+            <label class="form-field" id="publicPayerDetailField" hidden><span id="publicPayerDetailLabel">UPI ID / Payment reference (optional)</span><input name="payerDetail" maxlength="80" placeholder="e.g. patient@upi or card last 4 digits" /></label>
             <p class="auth-message" id="publicBookingMessage" role="status" aria-live="polite" hidden></p>
-            <button class="button button-primary auth-submit" type="submit">Submit booking</button>
+            <button class="button button-primary auth-submit" id="publicBookingSubmitBtn" type="submit">Submit booking</button>
             <button class="button button-quiet public-back-button" id="publicBookingPatientLoginBtn" type="button">Patient login / track my bookings</button>
             <a class="button button-quiet public-back-button" href="/staff">Hospital staff / founder portal</a>
           </form>
@@ -127,6 +137,31 @@
       </footer>
     </section>
   </main>
+
+  <div class="modal-backdrop" id="patientPayModal" aria-hidden="true">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="patientPayModalTitle">
+      <div class="modal-header">
+        <div><span class="eyebrow">DOCTOR FEE PAYMENT</span><h2 id="patientPayModalTitle">Pay consultation charge</h2></div>
+        <button class="modal-close" id="patientPayModalClose" type="button" aria-label="Close payment modal">×</button>
+      </div>
+      <div class="fee-summary-box" id="patientPaySummary"></div>
+      <form id="patientPayForm">
+        <input type="hidden" name="code" />
+        <label class="form-field">Payment method
+          <select name="paymentMethod" required>
+            <option value="UPI">UPI / QR Code</option>
+            <option value="Card">Debit / Credit Card</option>
+            <option value="NetBanking">NetBanking</option>
+          </select>
+        </label>
+        <label class="form-field">UPI ID / Card last 4 digits (optional)<input name="payerDetail" maxlength="80" placeholder="e.g. name@upi or 4242" /></label>
+        <div class="modal-actions">
+          <button class="button button-quiet" type="button" id="patientPayCancelBtn">Cancel</button>
+          <button class="button button-primary" id="patientPaySubmitBtn" type="submit">Confirm payment</button>
+        </div>
+      </form>
+    </section>
+  </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>

@@ -1326,7 +1326,11 @@ app.get('/api/public/patient/appointments', async (req, res) => {
              appointments.department, DATE_FORMAT(appointments.appointment_date, '%Y-%m-%d') AS date,
              TIME_FORMAT(appointments.appointment_time, '%H:%i') AS time,
              appointments.status, appointments.appointment_type AS appointmentType,
-             appointments.consultation_fee AS consultationFee
+             appointments.consultation_fee AS consultationFee,
+             appointments.payment_status AS paymentStatus,
+             appointments.payment_method AS paymentMethod,
+             appointments.payment_reference AS paymentReference,
+             DATE_FORMAT(appointments.paid_at, '%Y-%m-%d') AS paidAt
       FROM appointments
       LEFT JOIN hospitals ON hospitals.id = appointments.hospital_id
       WHERE appointments.patient_account_id = ?
@@ -1366,6 +1370,108 @@ app.patch('/api/public/patient/appointments/:code/cancel', async (req, res) => {
   }
 });
 
+function normalizePaymentMethod(method) {
+  const clean = typeof method === 'string' ? method.trim() : '';
+  if (['UPI', 'Card', 'NetBanking'].includes(clean)) return clean;
+  return 'UPI';
+}
+
+function createPaymentReference() {
+  return `PAY-${Date.now().toString(36).toUpperCase()}-${randomBytes(2).toString('hex').toUpperCase()}`;
+}
+
+async function recordPaidDoctorFeeInvoice(connection, { hospitalId, patientName, doctorName, amount, paymentMethod }) {
+  const invoiceNumber = `INV-${Date.now().toString(36).toUpperCase().slice(-5)}-${randomBytes(2).toString('hex').toUpperCase()}`;
+  const [founderRows] = await connection.execute(
+    'SELECT id FROM admins WHERE hospital_id = ? ORDER BY is_founder DESC, id ASC LIMIT 1',
+    [hospitalId]
+  );
+  const adminId = founderRows[0]?.id || 1;
+  const service = `Doctor Fee · ${doctorName} (${paymentMethod})`.slice(0, 180);
+  await connection.execute(
+    "INSERT INTO invoices (admin_id, hospital_id, invoice_number, patient_name, service, amount, status) VALUES (?, ?, ?, ?, ?, ?, 'Paid')",
+    [adminId, hospitalId, invoiceNumber, patientName.slice(0, 150), service, Number(amount || 0)]
+  );
+  return invoiceNumber;
+}
+
+app.post('/api/public/patient/appointments/:code/pay', async (req, res) => {
+  const code = typeof req.params.code === 'string' ? req.params.code.trim() : '';
+  if (!code || code.length > 32) return res.status(400).json({ message: 'Valid booking reference required.' });
+  const paymentMethod = normalizePaymentMethod(req.body?.paymentMethod);
+
+  let connection;
+  try {
+    await ensureAuthTables();
+    await ensureDashboardTables();
+    await ensureAppointmentsTable();
+    const patient = await getPatientForToken(getPatientSessionToken(req));
+    if (!patient) return res.status(401).json({ message: 'Please sign in as a patient to pay online.' });
+
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      `SELECT id, hospital_id, patient_name, doctor_name, consultation_fee, status, payment_status
+       FROM appointments
+       WHERE appointment_code = ? AND patient_account_id = ?
+       LIMIT 1 FOR UPDATE`,
+      [code, patient.id]
+    );
+    if (!rows.length) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Appointment not found.' });
+    }
+    const appt = rows[0];
+    if (appt.status === 'Cancelled') {
+      await connection.rollback();
+      return res.status(400).json({ message: 'Cancelled appointments cannot be paid.' });
+    }
+    if (appt.payment_status === 'Paid' || appt.payment_status === 'Waived') {
+      await connection.rollback();
+      return res.status(400).json({ message: 'Doctor consultation fee is already settled for this appointment.' });
+    }
+
+    const feeNum = Number(appt.consultation_fee || 0);
+    const nextPaymentStatus = feeNum === 0 ? 'Waived' : 'Paid';
+    const nextPaymentMethod = feeNum === 0 ? 'Free / Govt Scheme' : paymentMethod;
+    const paymentReference = feeNum === 0 ? null : createPaymentReference();
+
+    await connection.execute(
+      `UPDATE appointments
+       SET payment_status = ?, payment_method = ?, payment_reference = ?, paid_at = IF(? = 'Paid', NOW(), NULL)
+       WHERE id = ?`,
+      [nextPaymentStatus, nextPaymentMethod, paymentReference, nextPaymentStatus, appt.id]
+    );
+    if (nextPaymentStatus === 'Paid') {
+      await recordPaidDoctorFeeInvoice(connection, {
+        hospitalId: appt.hospital_id,
+        patientName: appt.patient_name,
+        doctorName: appt.doctor_name,
+        amount: feeNum,
+        paymentMethod: nextPaymentMethod
+      });
+    }
+    await connection.commit();
+
+    res.json({
+      id: code,
+      consultationFee: appt.consultation_fee,
+      paymentStatus: nextPaymentStatus,
+      paymentMethod: nextPaymentMethod,
+      paymentReference,
+      message: nextPaymentStatus === 'Paid'
+        ? `Doctor fee ₹${feeNum.toLocaleString('en-IN')} paid successfully via ${nextPaymentMethod}.`
+        : 'Consultation is free (waived).'
+    });
+  } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
+    console.error('Patient appointment payment error:', error.message);
+    res.status(500).json({ message: 'Could not process doctor fee payment.' });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
 app.post('/api/public/appointments', async (req, res) => {
   const body = req.body || {};
   const hospitalId = Number(body.hospitalId);
@@ -1375,6 +1481,9 @@ app.post('/api/public/appointments', async (req, res) => {
   const appointmentType = body.appointmentType === 'emergency' ? 'emergency' : 'appointment';
   const date = body.date;
   const time = body.time;
+  const payNow = Boolean(body.payNow);
+  const requestedMethod = normalizePaymentMethod(body.paymentMethod);
+
   if (!Number.isInteger(hospitalId) || hospitalId < 1 || !patient || patient.length > 150 ||
       !Number.isInteger(doctorId) || doctorId < 1 ||
       (appointmentType === 'appointment' && (!validDate(date) || !validTime(time)))) {
@@ -1383,12 +1492,16 @@ app.post('/api/public/appointments', async (req, res) => {
   if (patientPhone && !validMobilePhone(patientPhone)) {
     return res.status(400).json({ message: 'Enter a valid mobile number in +country code format.' });
   }
+  let connection;
   try {
     await ensureAuthTables();
     await ensureDashboardTables();
     await ensureAppointmentsTable();
     const loggedInPatient = await getPatientForToken(getPatientSessionToken(req));
-    const [doctorRows] = await db.execute(`
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    const [doctorRows] = await connection.execute(`
       SELECT doctors.name, doctors.hospital_id, doctors.service_type, doctors.consultation_fee,
              doctors.employment_status, departments.name AS department, hospitals.name AS hospital_name
       FROM doctors
@@ -1397,8 +1510,12 @@ app.post('/api/public/appointments', async (req, res) => {
       WHERE doctors.id = ? AND doctors.hospital_id = ? AND departments.hospital_id = ? AND hospitals.active = 1 AND doctors.employment_status = 'active'
       LIMIT 1
     `, [doctorId, hospitalId, hospitalId]);
-    if (!doctorRows.length) return res.status(400).json({ message: 'This doctor is not available at the selected hospital.' });
+    if (!doctorRows.length) {
+      await connection.rollback();
+      return res.status(400).json({ message: 'This doctor is not available at the selected hospital.' });
+    }
     if (doctorRows[0].service_type !== appointmentType) {
+      await connection.rollback();
       return res.status(400).json({ message: appointmentType === 'emergency'
         ? 'Please select an emergency doctor.'
         : 'Please select an appointment doctor.' });
@@ -1409,16 +1526,34 @@ app.post('/api/public/appointments', async (req, res) => {
     const appointmentDate = emergencyNow ? now.date : date;
     const appointmentTime = emergencyNow ? now.time : time;
     const effectivePhone = patientPhone || (loggedInPatient ? loggedInPatient.mobile_phone : '');
-    await db.execute(`
+
+    const feeNum = Number(doctorRows[0].consultation_fee || 0);
+    const paymentStatus = feeNum === 0 ? 'Waived' : payNow ? 'Paid' : 'Unpaid';
+    const paymentMethod = feeNum === 0 ? 'Free / Govt Scheme' : payNow ? requestedMethod : 'Pay at Desk';
+    const paymentReference = paymentStatus === 'Paid' ? createPaymentReference() : null;
+
+    await connection.execute(`
       INSERT INTO appointments
-      (appointment_code, hospital_id, patient_account_id, admin_id, patient_name, patient_phone, sms_consent, doctor_name, department, appointment_type, consultation_fee, appointment_date, appointment_time, status)
-      VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
+      (appointment_code, hospital_id, patient_account_id, admin_id, patient_name, patient_phone, sms_consent, doctor_name, department, appointment_type, consultation_fee, payment_status, payment_method, payment_reference, paid_at, appointment_date, appointment_time, status)
+      VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'Paid', NOW(), NULL), ?, ?, 'Pending')
     `, [
       appointmentCode, hospitalId, loggedInPatient ? loggedInPatient.id : null, patient,
       effectivePhone || null, effectivePhone ? 1 : 0,
       doctorRows[0].name, doctorRows[0].department, appointmentType, doctorRows[0].consultation_fee,
+      paymentStatus, paymentMethod, paymentReference, paymentStatus,
       appointmentDate, appointmentTime
     ]);
+    if (paymentStatus === 'Paid') {
+      await recordPaidDoctorFeeInvoice(connection, {
+        hospitalId,
+        patientName: patient,
+        doctorName: doctorRows[0].name,
+        amount: feeNum,
+        paymentMethod
+      });
+    }
+    await connection.commit();
+
     res.status(201).json({
       id: appointmentCode,
       hospitalId,
@@ -1430,11 +1565,17 @@ app.post('/api/public/appointments', async (req, res) => {
       time: appointmentTime,
       appointmentType,
       consultationFee: doctorRows[0].consultation_fee,
+      paymentStatus,
+      paymentMethod,
+      paymentReference,
       status: 'Pending'
     });
   } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
     console.error('Public appointment booking error:', error.message);
     res.status(500).json({ message: 'Appointment could not be booked.' });
+  } finally {
+    if (connection) connection.release();
   }
 });
 
@@ -1758,6 +1899,14 @@ async function ensureAppointmentsTable() {
       if (!appointmentTypeColumns.length) await db.query("ALTER TABLE appointments ADD COLUMN appointment_type ENUM('appointment','emergency') NOT NULL DEFAULT 'appointment' AFTER department");
       const [appointmentFeeColumns] = await db.query("SHOW COLUMNS FROM appointments LIKE 'consultation_fee'");
       if (!appointmentFeeColumns.length) await db.query('ALTER TABLE appointments ADD COLUMN consultation_fee DECIMAL(10,2) UNSIGNED NOT NULL DEFAULT 0 AFTER appointment_type');
+      const [payStatusCols] = await db.query("SHOW COLUMNS FROM appointments LIKE 'payment_status'");
+      if (!payStatusCols.length) await db.query("ALTER TABLE appointments ADD COLUMN payment_status ENUM('Unpaid', 'Paid', 'Waived') NOT NULL DEFAULT 'Unpaid' AFTER consultation_fee");
+      const [payMethodCols] = await db.query("SHOW COLUMNS FROM appointments LIKE 'payment_method'");
+      if (!payMethodCols.length) await db.query('ALTER TABLE appointments ADD COLUMN payment_method VARCHAR(40) NULL AFTER payment_status');
+      const [payRefCols] = await db.query("SHOW COLUMNS FROM appointments LIKE 'payment_reference'");
+      if (!payRefCols.length) await db.query('ALTER TABLE appointments ADD COLUMN payment_reference VARCHAR(64) NULL AFTER payment_method');
+      const [paidAtCols] = await db.query("SHOW COLUMNS FROM appointments LIKE 'paid_at'");
+      if (!paidAtCols.length) await db.query('ALTER TABLE appointments ADD COLUMN paid_at TIMESTAMP NULL AFTER payment_reference');
       await db.query('UPDATE appointments SET admin_id = 1 WHERE admin_id IS NULL');
       await db.query('UPDATE appointments SET hospital_id = 1 WHERE hospital_id IS NULL');
 
@@ -2737,7 +2886,8 @@ const [rows] = await db.execute(`
 SELECT appointment_code AS id, patient_name AS patient, doctor_name AS doctor,
 department, DATE_FORMAT(appointment_date, '%Y-%m-%d') AS date,
 TIME_FORMAT(appointment_time, '%H:%i') AS time, status,
-appointment_type AS appointmentType, consultation_fee AS consultationFee
+appointment_type AS appointmentType, consultation_fee AS consultationFee,
+payment_status AS paymentStatus, payment_method AS paymentMethod, payment_reference AS paymentReference
 FROM appointments
 WHERE hospital_id = ?
 ORDER BY appointment_date DESC, appointment_time ASC, id DESC
@@ -2806,10 +2956,12 @@ try {
   const [appointmentResult] = await connection.execute(`
     INSERT INTO appointments (
       admin_id, hospital_id, appointment_code, patient_name, patient_phone, sms_consent,
-      doctor_name, department, appointment_type, consultation_fee, appointment_date, appointment_time
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      doctor_name, department, appointment_type, consultation_fee, payment_status, appointment_date, appointment_time
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, [adminId, req.admin.hospital_id || 1, appointmentCode, patient, smsConsent ? patientPhone : null, smsConsent ? 1 : 0,
-      doctor, department, appointmentType, doctorRows[0].consultation_fee, bookingDate, `${bookingTime}:00`]);
+      doctor, department, appointmentType, doctorRows[0].consultation_fee,
+      Number(doctorRows[0].consultation_fee || 0) === 0 ? 'Waived' : 'Unpaid',
+      bookingDate, `${bookingTime}:00`]);
 
   if (smsConsent) {
     const confirmationBody = `ArogyaDesk: Appointment with ${doctor} (${department}) booked for ${bookingDate} at ${bookingTime}. Reference ${appointmentCode}.`;
@@ -2864,6 +3016,9 @@ time: bookingTime,
 status: 'Pending',
 appointmentType,
 consultationFee: doctorRows[0].consultation_fee,
+paymentStatus: Number(doctorRows[0].consultation_fee || 0) === 0 ? 'Waived' : 'Unpaid',
+paymentMethod: null,
+paymentReference: null,
 smsNotification: { confirmation: confirmationSmsStatus, reminderScheduled, demoMode: demoSmsMode }
 });
 } catch (error) {
@@ -2901,7 +3056,8 @@ const [rows] = await db.execute(`
   SELECT appointment_code AS id, patient_name AS patient, doctor_name AS doctor,
   department, DATE_FORMAT(appointment_date, '%Y-%m-%d') AS date,
   TIME_FORMAT(appointment_time, '%H:%i') AS time, status,
-  appointment_type AS appointmentType, consultation_fee AS consultationFee
+  appointment_type AS appointmentType, consultation_fee AS consultationFee,
+  payment_status AS paymentStatus, payment_method AS paymentMethod, payment_reference AS paymentReference
   FROM appointments WHERE appointment_code = ? AND hospital_id = ? LIMIT 1
 `, [code, hospitalId]);
 if (!rows.length) return res.status(404).json({ message: 'Appointment nahi mila.' });

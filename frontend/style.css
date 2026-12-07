@@ -1442,6 +1442,42 @@ a.button {
   align-items: center;
   justify-content: center;
 }
+.fee-summary-box {
+  padding: 10px 12px;
+  border: 1px solid #cce7e2;
+  border-radius: 6px;
+  background: #f0faf8;
+  color: var(--navy);
+  font-size: 13px;
+  line-height: 1.45;
+  margin-bottom: 10px;
+}
+.fee-summary-box strong {
+  color: var(--primary);
+}
+.payment-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.payment-pill-paid {
+  color: #0f6b4f;
+  background: #eaf7f2;
+  border: 1px solid #c6e8da;
+}
+.payment-pill-unpaid {
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+}
+.payment-pill-free {
+  color: #0369a1;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+}
 @media (max-width: 780px) {
   .gateway-grid { grid-template-columns: 1fr; }
 }

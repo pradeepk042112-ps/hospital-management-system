@@ -908,6 +908,13 @@ function openDetailModal(type, name) {
       : record.status === 'Confirmed'
         ? `<div class="detail-actions"><button class="button button-quiet" type="button" data-action="appointment-status" data-name="${safe(record.id)}" data-status="Cancelled">Cancel appointment</button></div>`
         : '';
+    const feeNum = Number(record.consultationFee || 0);
+    const feeLabel = feeNum === 0 ? 'Free' : formatCurrency(feeNum);
+    const payLabel = record.paymentStatus === 'Paid'
+      ? `Paid (${record.paymentMethod || 'Online'})${record.paymentReference ? ` · ${record.paymentReference}` : ''}`
+      : record.paymentStatus === 'Waived'
+        ? 'Free / Waived'
+        : 'Unpaid (Pay at Desk)';
     detailModalContent.innerHTML = `<div class="detail-grid">
       <div class="detail-stat"><span>Patient</span><strong>${safe(record.patient)}</strong></div>
       <div class="detail-stat"><span>Status</span><strong>${safe(record.status)}</strong></div>
@@ -915,6 +922,8 @@ function openDetailModal(type, name) {
       <div class="detail-stat"><span>Department</span><strong>${safe(record.department)}</strong></div>
       <div class="detail-stat"><span>Date</span><strong>${formatDate(record.date)}</strong></div>
       <div class="detail-stat"><span>Time</span><strong>${formatTime(record.time)}</strong></div>
+      <div class="detail-stat"><span>Doctor Fee</span><strong>${safe(feeLabel)}</strong></div>
+      <div class="detail-stat"><span>Fee Payment</span><strong>${safe(payLabel)}</strong></div>
     </div>${appointmentActions}`;
   } else {
     detailModalEyebrow.textContent = 'INVOICE';
@@ -2333,6 +2342,13 @@ const publicDoctorsSubtitle = document.getElementById('publicDoctorsSubtitle');
 let publicDoctorsCache = [];
 const publicHospitalSearch = document.getElementById('publicHospitalSearch');
 const publicSelectedHospitalBanner = document.getElementById('publicSelectedHospitalBanner');
+const publicFeeSummary = document.getElementById('publicFeeSummary');
+const publicPaymentField = document.getElementById('publicPaymentField');
+const publicPayerDetailField = document.getElementById('publicPayerDetailField');
+const publicBookingSubmitBtn = document.getElementById('publicBookingSubmitBtn');
+const patientPayModal = document.getElementById('patientPayModal');
+const patientPayForm = document.getElementById('patientPayForm');
+const patientPaySummary = document.getElementById('patientPaySummary');
 let publicHospitalsCache = [];
 let publicHospitalFilter = 'all';
 
@@ -2418,7 +2434,12 @@ function openBookingProofWindow(details) {
   }
   const feeNum = Number(details.consultationFee || 0);
   const feeDisplay = feeNum === 0 ? 'Free (Govt Emergency)' : `₹${feeNum.toLocaleString('en-IN')}`;
-  printWindow.document.write(`<html><head><title>Appointment Proof</title><style>body{font-family:Arial,sans-serif;padding:40px;color:#172b4d}h1{color:#0f766e}.proof{border:2px solid #0f766e;border-radius:6px;padding:24px}.row{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:10px 0}.fee{font-size:18px;font-weight:bold}@media print{button{display:none}}</style></head><body><h1>ArogyaDesk Appointment Proof</h1><div class="proof"><div class="row"><span>Reference</span><strong>${safe(details.id)}</strong></div><div class="row"><span>Hospital</span><strong>${safe(details.hospitalName || 'Selected hospital')}</strong></div><div class="row"><span>Patient</span><strong>${safe(details.patient)}</strong></div><div class="row"><span>Service</span><strong>${safe(details.appointmentType === 'emergency' ? 'Emergency care' : 'Scheduled OPD appointment')}</strong></div><div class="row"><span>Doctor</span><strong>${safe(details.doctor)}</strong></div><div class="row"><span>Department</span><strong>${safe(details.department)}</strong></div><div class="row"><span>Date & Time</span><strong>${safe(formatDate(details.date))} · ${safe(formatTime(details.time))}</strong></div><div class="row"><span>Status</span><strong>${safe(details.status)}</strong></div><div class="row"><span>OPD / Minimum charge</span><span class="fee">${safe(feeDisplay)}</span></div></div><p>Present this proof at the hospital reception. This booking is valid only for the named hospital.</p></body></html>`);
+  const payStatusText = details.paymentStatus === 'Paid'
+    ? `Paid via ${details.paymentMethod || 'Online'}${details.paymentReference ? ` (${details.paymentReference})` : ''}`
+    : feeNum === 0
+      ? 'Waived (No Charge)'
+      : 'Unpaid (Pay at Hospital Desk)';
+  printWindow.document.write(`<html><head><title>Appointment & Fee Receipt</title><style>body{font-family:Arial,sans-serif;padding:40px;color:#172b4d}h1{color:#0f766e}.proof{border:2px solid #0f766e;border-radius:6px;padding:24px}.row{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:10px 0}.fee{font-size:18px;font-weight:bold}.paid{color:#0f6b4f;font-weight:bold}@media print{button{display:none}}</style></head><body><h1>ArogyaDesk Appointment &amp; Fee Receipt</h1><div class="proof"><div class="row"><span>Reference</span><strong>${safe(details.id)}</strong></div><div class="row"><span>Hospital</span><strong>${safe(details.hospitalName || 'Selected hospital')}</strong></div><div class="row"><span>Patient</span><strong>${safe(details.patient)}</strong></div><div class="row"><span>Service</span><strong>${safe(details.appointmentType === 'emergency' ? 'Emergency care' : 'Scheduled OPD appointment')}</strong></div><div class="row"><span>Doctor</span><strong>${safe(details.doctor)}</strong></div><div class="row"><span>Department</span><strong>${safe(details.department)}</strong></div><div class="row"><span>Date & Time</span><strong>${safe(formatDate(details.date))} · ${safe(formatTime(details.time))}</strong></div><div class="row"><span>Booking status</span><strong>${safe(details.status)}</strong></div><div class="row"><span>Doctor consultation fee</span><span class="fee">${safe(feeDisplay)}</span></div><div class="row"><span>Payment status</span><span class="${details.paymentStatus === 'Paid' ? 'paid' : ''}">${safe(payStatusText)}</span></div></div><p>Present this receipt at the hospital reception. Valid only for the named hospital.</p></body></html>`);
   printWindow.document.close();
   printWindow.focus();
   printWindow.print();
@@ -2434,17 +2455,27 @@ async function loadPatientBookings() {
       patientBookingsList.innerHTML = '<div class="empty-state">No appointments booked yet. Use the form above to book at KGMU, BHU, or any hospital.</div>';
       return;
     }
-    patientBookingsList.innerHTML = `<table><thead><tr><th>Reference</th><th>Hospital</th><th>Doctor</th><th>Date &amp; Time</th><th>Fee</th><th>Status</th><th>Action</th></tr></thead><tbody>${items.map((item) => {
+    patientBookingsList.innerHTML = `<table><thead><tr><th>Reference</th><th>Hospital</th><th>Doctor</th><th>Date &amp; Time</th><th>Doctor Fee</th><th>Payment</th><th>Status</th><th>Action</th></tr></thead><tbody>${items.map((item) => {
       const feeNum = Number(item.consultationFee || 0);
       const feeText = feeNum === 0 ? 'Free' : formatCurrency(feeNum);
+      const payBadge = item.paymentStatus === 'Paid'
+        ? `<span class="payment-pill payment-pill-paid">Paid · ${safe(item.paymentMethod || 'Online')}</span>${item.paymentReference ? `<br><small style="color:var(--muted)">${safe(item.paymentReference)}</small>` : ''}`
+        : feeNum === 0 || item.paymentStatus === 'Waived'
+          ? '<span class="payment-pill payment-pill-free">Free / Waived</span>'
+          : '<span class="payment-pill payment-pill-unpaid">Unpaid</span>';
+      const canPay = item.status !== 'Cancelled' && item.paymentStatus === 'Unpaid' && feeNum > 0;
+      const payBtn = canPay
+        ? `<button type="button" class="button button-primary btn-sm" data-patient-pay="${safe(item.id)}">Pay ${safe(feeText)}</button> `
+        : '';
       return `<tr>
         <td><strong>${safe(item.id)}</strong></td>
         <td>${safe(item.hospitalName)}${item.appointmentType === 'emergency' ? '<span class="tag-emergency">Emergency</span>' : ''}</td>
         <td>${safe(item.doctor)}<br><small style="color:var(--muted)">${safe(item.department)}</small></td>
         <td>${formatDate(item.date)} · ${formatTime(item.time)}</td>
-        <td>${safe(feeText)}</td>
+        <td><strong>${safe(feeText)}</strong></td>
+        <td>${payBadge}</td>
         <td>${statusBadge(item.status)}</td>
-        <td><button type="button" class="text-button" data-patient-proof="${safe(item.id)}">Print proof</button>${item.status === 'Pending' ? ` <button type="button" class="text-button" data-patient-cancel="${safe(item.id)}">Cancel</button>` : ''}</td>
+        <td>${payBtn}<button type="button" class="text-button" data-patient-proof="${safe(item.id)}">${item.paymentStatus === 'Paid' ? 'Receipt' : 'Proof'}</button>${item.status === 'Pending' ? ` <button type="button" class="text-button" data-patient-cancel="${safe(item.id)}">Cancel</button>` : ''}</td>
       </tr>`;
     }).join('')}</tbody></table>`;
     patientBookingsList._items = items;
@@ -2594,6 +2625,43 @@ function renderPublicDoctorsDirectory(hospitalName = '') {
   }).join('');
 }
 
+function updatePublicFeeSummary() {
+  if (!publicBookingForm) return;
+  const doctorId = String(publicBookingForm.elements.doctorId?.value || '');
+  const selectedDoctor = publicDoctorsCache.find((d) => String(d.id) === doctorId);
+  if (!selectedDoctor) {
+    if (publicFeeSummary) publicFeeSummary.hidden = true;
+    if (publicPaymentField) publicPaymentField.hidden = true;
+    if (publicPayerDetailField) publicPayerDetailField.hidden = true;
+    if (publicBookingSubmitBtn) publicBookingSubmitBtn.textContent = 'Submit booking';
+    return;
+  }
+  const feeNum = Number(selectedDoctor.consultation_fee || 0);
+  if (feeNum === 0) {
+    if (publicFeeSummary) {
+      publicFeeSummary.innerHTML = `Doctor Fee for <strong>${safe(selectedDoctor.name)}</strong>: <strong>Free (No Charge)</strong>`;
+      publicFeeSummary.hidden = false;
+    }
+    if (publicPaymentField) publicPaymentField.hidden = true;
+    if (publicPayerDetailField) publicPayerDetailField.hidden = true;
+    if (publicBookingSubmitBtn) publicBookingSubmitBtn.textContent = 'Confirm free emergency booking';
+    return;
+  }
+  const paymentOption = String(publicBookingForm.elements.paymentOption?.value || 'UPI');
+  const payingNow = paymentOption !== 'desk';
+  if (publicFeeSummary) {
+    publicFeeSummary.innerHTML = `Doctor Consultation Charge (<strong>${safe(selectedDoctor.name)}</strong>): <strong>${formatCurrency(feeNum)}</strong>`;
+    publicFeeSummary.hidden = false;
+  }
+  if (publicPaymentField) publicPaymentField.hidden = false;
+  if (publicPayerDetailField) publicPayerDetailField.hidden = !payingNow;
+  if (publicBookingSubmitBtn) {
+    publicBookingSubmitBtn.textContent = payingNow
+      ? `Pay ${formatCurrency(feeNum)} & Book Appointment`
+      : 'Book & Pay at Hospital Desk';
+  }
+}
+
 function updatePublicDoctorDropdown() {
   const doctorField = publicBookingForm.elements.doctorId;
   const appointmentType = publicBookingForm.elements.appointmentType.value;
@@ -2603,6 +2671,7 @@ function updatePublicDoctorDropdown() {
     const feeLabel = feeNum === 0 ? 'Free' : `₹${feeNum.toLocaleString('en-IN')}`;
     return `<option value="${doctor.id}">${safe(doctor.name)} · ${safe(doctor.department)} · ${feeLabel}</option>`;
   }).join('');
+  updatePublicFeeSummary();
 }
 
 async function loadPublicDoctors(hospitalId) {
@@ -2666,6 +2735,8 @@ if (publicBookingForm) {
     updatePublicDoctorDropdown();
     syncPublicAppointmentTypeFields();
   });
+  publicBookingForm.elements.doctorId?.addEventListener('change', updatePublicFeeSummary);
+  publicBookingForm.elements.paymentOption?.addEventListener('change', updatePublicFeeSummary);
   publicDoctorList?.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-book-doctor]');
     if (!btn) return;
@@ -2675,6 +2746,7 @@ if (publicBookingForm) {
     updatePublicDoctorDropdown();
     syncPublicAppointmentTypeFields();
     publicBookingForm.elements.doctorId.value = doctorId;
+    updatePublicFeeSummary();
     if (window.matchMedia('(max-width: 900px)').matches) {
       document.getElementById('publicBookingPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else {
@@ -2687,6 +2759,10 @@ if (publicBookingForm) {
   submitButton.disabled = true;
   publicBookingMessage.hidden = true;
   const data = new FormData(publicBookingForm);
+  const paymentOption = String(data.get('paymentOption') || 'desk');
+  const selectedDoc = publicDoctorsCache.find((d) => String(d.id) === String(data.get('doctorId')));
+  const docFee = Number(selectedDoc?.consultation_fee || 0);
+  const payNow = docFee > 0 && paymentOption !== 'desk';
   try {
     const result = await apiRequest('public/appointments', {
       method: 'POST',
@@ -2697,12 +2773,19 @@ if (publicBookingForm) {
         patient: String(data.get('patient')).trim(),
         patientPhone: normalizeMobilePhone(String(data.get('patientPhone') || '')),
         date: String(data.get('date')),
-        time: String(data.get('time'))
+        time: String(data.get('time')),
+        payNow,
+        paymentMethod: payNow ? paymentOption : 'Cash at Desk'
       })
     });
     publicBookingMessage.className = 'auth-message success';
     const hospitalName = publicBookingForm.elements.hospitalId.selectedOptions[0]?.textContent || 'Selected hospital';
-    publicBookingMessage.innerHTML = `Booking confirmed. Reference: <strong>${safe(result.id)}</strong>. Status: Pending confirmation.<br><button type="button" id="printBookingProof" class="button button-primary" style="margin-top:10px">Print booking proof</button>`;
+    const payLine = result.paymentStatus === 'Paid'
+      ? `<br>Doctor fee <strong>${formatCurrency(result.consultationFee)}</strong> paid via <strong>${safe(result.paymentMethod)}</strong> (Ref: <strong>${safe(result.paymentReference)}</strong>).`
+      : Number(result.consultationFee || 0) === 0
+        ? '<br>Doctor consultation is <strong>Free</strong>.'
+        : `<br>Doctor fee <strong>${formatCurrency(result.consultationFee)}</strong> can be paid at the desk or from My Booked Appointments after patient login.`;
+    publicBookingMessage.innerHTML = `Booking confirmed. Reference: <strong>${safe(result.id)}</strong>.${payLine}<br><button type="button" id="printBookingProof" class="button button-primary" style="margin-top:10px">${result.paymentStatus === 'Paid' ? 'Print paid receipt' : 'Print booking proof'}</button>`;
     publicBookingMessage.hidden = false;
     document.getElementById('printBookingProof')?.addEventListener('click', () => {
       openBookingProofWindow({ ...result, hospitalName: result.hospitalName || hospitalName });
@@ -2737,7 +2820,58 @@ patientAuthModeToggle?.addEventListener('click', () => {
 patientAuthBackBtn?.addEventListener('click', () => showPublicBookingView());
 patientLogoutBtn?.addEventListener('click', handlePatientLogout);
 
+function closePatientPayModal() {
+  if (!patientPayModal) return;
+  patientPayModal.classList.remove('open');
+  patientPayModal.setAttribute('aria-hidden', 'true');
+  document.body.style.overflow = '';
+}
+
+document.getElementById('patientPayModalClose')?.addEventListener('click', closePatientPayModal);
+document.getElementById('patientPayCancelBtn')?.addEventListener('click', closePatientPayModal);
+patientPayModal?.addEventListener('click', (event) => {
+  if (event.target === patientPayModal) closePatientPayModal();
+});
+
+patientPayForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const submitBtn = document.getElementById('patientPaySubmitBtn');
+  if (submitBtn) submitBtn.disabled = true;
+  const data = new FormData(patientPayForm);
+  const code = String(data.get('code') || '').trim();
+  const paymentMethod = String(data.get('paymentMethod') || 'UPI');
+  try {
+    const res = await apiRequest(`public/patient/appointments/${encodeURIComponent(code)}/pay`, {
+      method: 'POST',
+      body: JSON.stringify({ paymentMethod })
+    });
+    closePatientPayModal();
+    patientPayForm.reset();
+    showToast(res.message || 'Doctor consultation fee paid.');
+    await loadPatientBookings();
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+});
+
 patientBookingsList?.addEventListener('click', async (event) => {
+  const payBtn = event.target.closest('[data-patient-pay]');
+  if (payBtn && patientPayModal && patientPayForm) {
+    const item = (patientBookingsList._items || []).find((entry) => entry.id === payBtn.dataset.patientPay);
+    if (!item) return;
+    patientPayForm.elements.code.value = item.id;
+    if (patientPaySummary) {
+      patientPaySummary.innerHTML = `<strong>${safe(item.hospitalName)}</strong><br>Doctor: <strong>${safe(item.doctor)}</strong> (${safe(item.department)})<br>Consultation Fee: <strong>${formatCurrency(item.consultationFee)}</strong>`;
+    }
+    const submitBtn = document.getElementById('patientPaySubmitBtn');
+    if (submitBtn) submitBtn.textContent = `Pay ${formatCurrency(item.consultationFee)}`;
+    patientPayModal.classList.add('open');
+    patientPayModal.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+    return;
+  }
   const proofBtn = event.target.closest('[data-patient-proof]');
   if (proofBtn) {
     const item = (patientBookingsList._items || []).find((entry) => entry.id === proofBtn.dataset.patientProof);
