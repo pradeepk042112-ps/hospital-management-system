@@ -347,7 +347,7 @@ function patientsView() {
           return `<tr><td>${personCell(person.name, `Patient · #${person.id}`, initials, color)}</td><td>${safe(person.age ?? 'Not provided')}</td><td>${safe(gender)}</td><td>${safe(person.phone || 'Not provided')}</td><td>${safe(person.assignedDoctor || 'Unassigned')}</td><td>${safe(conditionSummary)}</td><td><button class="text-button" data-action="patient-details" data-name="${safe(person.id)}">View case</button></td></tr>`;
         }).join('')
         : `<tr><td colspan="7"><div class="empty-state">${searchTerm.trim() ? 'No patients match your search.' : 'No patients found yet.'}</div></td></tr>`;
-  return `<div class="section-toolbar"><div><h2>Patients</h2><p>Patient cases, doctor assignments and admin instructions.</p></div><button class="button button-primary" data-action="new-patient"><span>+</span> Add patient</button></div><section class="panel table-panel"><div class="panel-header"><div><h3>Patient directory</h3><p>${patients.length} registered patients</p></div><label class="table-search"><span>Search</span><input class="page-search" type="search" placeholder="Search patients" value="${safe(searchTerm)}" aria-label="Search patients" /></label></div><div class="table-wrap"><table><thead><tr><th>Patient</th><th>Age</th><th>Gender</th><th>Phone</th><th>Assigned doctor</th><th>Reported illness / symptoms</th><th>Case</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+  return `<div class="section-toolbar"><div><h2>Patients</h2><p>Showing records strictly for <strong>${safe(adminProfile?.hospitalName || 'your hospital')}</strong> — hidden from all other hospitals.</p></div><button class="button button-primary" data-action="new-patient"><span>+</span> Add patient</button></div><section class="panel table-panel"><div class="panel-header"><div><h3>Patient directory</h3><p>${patients.length} registered patients</p></div><label class="table-search"><span>Search</span><input class="page-search" type="search" placeholder="Search patients" value="${safe(searchTerm)}" aria-label="Search patients" /></label></div><div class="table-wrap"><table><thead><tr><th>Patient</th><th>Age</th><th>Gender</th><th>Phone</th><th>Assigned doctor</th><th>Reported illness / symptoms</th><th>Case</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 function doctorsView() {
   const filtered = filterItems(doctors, ['name', 'department', 'status', 'leftReason'])
@@ -2901,7 +2901,7 @@ function updateSelectedHospitalBanner(hospitalId) {
   }
   const typeLabel = selected.hospitalType === 'government' ? 'Government Hospital' : 'Private Hospital';
   const loc = [selected.address, selected.city].filter(Boolean).join(', ');
-  publicSelectedHospitalBanner.innerHTML = `Selected: <strong>${safe(selected.name)}</strong> (${typeLabel})${loc ? `<br><small>${safe(loc)}</small>` : ''}`;
+  publicSelectedHospitalBanner.innerHTML = `Selected: <strong>${safe(selected.name)}</strong> (${typeLabel})${loc ? `<br><small>${safe(loc)}</small>` : ''}<br><small style="color:#0f6b4f">Privacy lock: Details you fill here are visible ONLY to ${safe(selected.name)} staff.</small>`;
   publicSelectedHospitalBanner.hidden = false;
 }
 
@@ -3182,6 +3182,9 @@ if (publicBookingForm) {
         doctorId: Number(data.get('doctorId')),
         appointmentType: String(data.get('appointmentType')),
         patient: String(data.get('patient')).trim(),
+        patientAge: String(data.get('patientAge') || '').trim(),
+        patientGender: String(data.get('patientGender') || '').trim(),
+        conditionDetails: String(data.get('conditionDetails') || '').trim(),
         patientPhone: normalizeMobilePhone(String(data.get('patientPhone') || '')),
         date: String(data.get('date')),
         time: String(data.get('time')),
@@ -3201,6 +3204,9 @@ if (publicBookingForm) {
     document.getElementById('printBookingProof')?.addEventListener('click', () => {
       openBookingProofWindow({ ...result, hospitalName: result.hospitalName || hospitalName });
     });
+    if (publicBookingForm.elements.conditionDetails) publicBookingForm.elements.conditionDetails.value = '';
+    if (publicBookingForm.elements.patientAge) publicBookingForm.elements.patientAge.value = '';
+    if (publicBookingForm.elements.patientGender) publicBookingForm.elements.patientGender.value = '';
     if (patientProfile) {
       loadPatientBookings();
     } else {

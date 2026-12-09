@@ -1670,6 +1670,11 @@ app.post('/api/public/appointments', async (req, res) => {
   const appointmentType = body.appointmentType === 'emergency' ? 'emergency' : 'appointment';
   const date = body.date;
   const time = body.time;
+  const rawAge = body.patientAge === '' || body.patientAge === null || body.patientAge === undefined ? null : Number(body.patientAge);
+  const patientAge = Number.isInteger(rawAge) && rawAge >= 0 && rawAge <= 130 ? rawAge : null;
+  const rawGender = typeof body.patientGender === 'string' ? body.patientGender.toLowerCase().trim() : '';
+  const patientGender = ['male', 'female', 'other'].includes(rawGender) ? rawGender : 'other';
+  const conditionDetails = typeof body.conditionDetails === 'string' ? body.conditionDetails.trim().slice(0, 5000) : '';
   const payNow = Boolean(body.payNow);
   const requestedMethod = normalizePaymentMethod(body.paymentMethod);
 
@@ -1681,10 +1686,14 @@ app.post('/api/public/appointments', async (req, res) => {
   if (patientPhone && !validMobilePhone(patientPhone)) {
     return res.status(400).json({ message: 'Enter a valid mobile number in +country code format.' });
   }
+  if (body.patientAge !== '' && body.patientAge !== null && body.patientAge !== undefined && patientAge === null) {
+    return res.status(400).json({ message: 'Enter a valid patient age (0–130).' });
+  }
   let connection;
   try {
     await ensureAuthTables();
     await ensureDashboardTables();
+    await ensurePatientsTable();
     await ensureAppointmentsTable();
     const loggedInPatient = await getPatientForToken(getPatientSessionToken(req));
     connection = await db.getConnection();
@@ -1732,6 +1741,21 @@ app.post('/api/public/appointments', async (req, res) => {
       paymentStatus, paymentMethod, paymentReference, paymentStatus,
       appointmentDate, appointmentTime
     ]);
+    const [patInsert] = await connection.execute(
+      `INSERT INTO patients
+       (admin_id, hospital_id, name, age, gender, phone, condition_details, assigned_doctor_id, patient_message)
+       VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        hospitalId,
+        patient.slice(0, 100),
+        patientAge,
+        patientGender,
+        effectivePhone || null,
+        conditionDetails || null,
+        doctorId,
+        `Online booking (${appointmentCode}) via Patient Portal`
+      ]
+    );
     if (paymentStatus === 'Paid') {
       await recordPaidDoctorFeeInvoice(connection, {
         hospitalId,
@@ -1757,6 +1781,7 @@ app.post('/api/public/appointments', async (req, res) => {
       paymentStatus,
       paymentMethod,
       paymentReference,
+      patientRecordId: patInsert.insertId,
       status: 'Pending'
     });
   } catch (error) {
@@ -3181,8 +3206,8 @@ patients.patient_message AS patientMessage,
 patients.doctor_instructions AS doctorInstructions,
 DATE_FORMAT(patients.created_at, '%Y-%m-%d') AS registeredAt
 FROM patients
-LEFT JOIN doctors ON doctors.id = patients.assigned_doctor_id
-LEFT JOIN departments ON departments.id = doctors.department_id
+LEFT JOIN doctors ON doctors.id = patients.assigned_doctor_id AND doctors.hospital_id = patients.hospital_id
+LEFT JOIN departments ON departments.id = doctors.department_id AND departments.hospital_id = patients.hospital_id
 WHERE patients.hospital_id = ?
 ORDER BY patients.id DESC
 `, [req.admin.hospital_id || 1]);
@@ -3193,6 +3218,40 @@ res.status(500).json({
 message: 'Patients fetch nahi ho paaye'
 });
 }
+});
+
+app.get('/api/patients/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return res.status(400).json({ message: 'Valid patient ID is required.' });
+  }
+  try {
+    await ensureDashboardTables();
+    await ensurePatientsTable();
+    if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to continue.' });
+    const hospitalId = req.admin.hospital_id || 1;
+    const [rows] = await db.execute(`
+      SELECT patients.id, patients.admin_id AS adminId, patients.name, patients.age, patients.gender, patients.phone,
+      patients.condition_details AS conditionDetails,
+      patients.assigned_doctor_id AS assignedDoctorId,
+      doctors.name AS assignedDoctor, departments.name AS assignedDepartment,
+      patients.patient_message AS patientMessage,
+      patients.doctor_instructions AS doctorInstructions,
+      DATE_FORMAT(patients.created_at, '%Y-%m-%d') AS registeredAt
+      FROM patients
+      LEFT JOIN doctors ON doctors.id = patients.assigned_doctor_id AND doctors.hospital_id = patients.hospital_id
+      LEFT JOIN departments ON departments.id = doctors.department_id AND departments.hospital_id = patients.hospital_id
+      WHERE patients.id = ? AND patients.hospital_id = ?
+      LIMIT 1
+    `, [id, hospitalId]);
+    if (!rows.length) {
+      return res.status(403).json({ message: 'Access denied: Patient record belongs to a different hospital.' });
+    }
+    res.json(rows[0]);
+  } catch (error) {
+    console.error('Patient lookup error:', error.message);
+    res.status(500).json({ message: 'Could not load patient record.' });
+  }
 });
 
 // Create a patient record (Assigned to the current admin)
