@@ -414,7 +414,7 @@ function hospitalsView() {
           const founderMarkup = hospital.founderName
             ? `<span class="admin-badge-founder">Founder: ${safe(hospital.founderName)}</span>`
             : `<span class="admin-badge-revoked">No Founder Assigned</span>`;
-          const assignFounderBtn = !hospital.founderName
+          const assignFounderBtn = !hospital.founderName && adminProfile?.isFounder
             ? `<button class="button button-primary btn-sm" type="button" data-action="assign-founder" data-id="${hospital.id}" data-name="${safe(hospital.name)}">Assign Main Founder</button>`
             : '';
           const editFacBtn = hospital.isCurrent && adminProfile?.isFounder
@@ -450,14 +450,20 @@ function hospitalsView() {
           </article>`;
         }).join('')
         : '<div class="panel empty-state">No hospitals match your search.</div>';
-  return `<div class="section-toolbar"><div><h2>Hospitals &amp; Main Founders</h2><p>Select any hospital to inspect its Main Founder, or add a new hospital.</p></div><button class="button button-primary" data-action="add-hospital"><span>+</span> Add hospital</button></div><div class="hospital-directory">${content}</div>`;
+  const addHospitalBtn = adminProfile?.isFounder
+    ? '<button class="button button-primary" data-action="add-hospital"><span>+</span> Add hospital</button>'
+    : '';
+  return `<div class="section-toolbar"><div><h2>Hospitals &amp; Main Founders</h2><p>${adminProfile?.isFounder ? 'Manage hospital facilities, inspect Main Founders, or add a new hospital.' : 'Registered hospitals and their Main Founders.'}</p></div>${addHospitalBtn}</div><div class="hospital-directory">${content}</div>`;
 }
 
 function settingsView() {
   const editFacilitiesBtn = adminProfile?.isFounder
     ? '<button class="button button-quiet" type="button" data-action="edit-hospital-facilities">Edit Hospital Facilities</button>'
     : '';
-  return `<div class="section-toolbar"><div><h2>Settings</h2><p>Manage display preferences, Staff PIN, and hospital facilities.</p></div><div class="section-actions">${editFacilitiesBtn}<button class="button button-primary" type="button" data-action="add-hospital"><span>+</span> Add hospital</button></div></div>
+  const addHospitalBtn = adminProfile?.isFounder
+    ? '<button class="button button-primary" type="button" data-action="add-hospital"><span>+</span> Add hospital</button>'
+    : '';
+  return `<div class="section-toolbar"><div><h2>Settings</h2><p>Manage display preferences, Staff PIN, and hospital facilities.</p></div><div class="section-actions">${editFacilitiesBtn}${addHospitalBtn}</div></div>
     <div class="settings-layout">
       <form class="panel settings-form" id="settingsForm">
         <div class="settings-section"><h3>Display preferences</h3><p>These choices are saved in this browser.</p>
@@ -540,11 +546,12 @@ function setupPageFilters() {
     if (!toolbar) return;
     const actions = document.createElement('div');
     actions.className = 'section-actions';
-    addFilterSelect(actions, 'Hospital & Founder', 'hospitalDirectorySelect', selectedHospitalDirectoryFilter, [
+    const hospitalOpts = [
       ['all', `All Hospitals (${hospitalsList.length})`],
-      ...hospitalsList.map((h) => [String(h.id), `${h.name} · Founder: ${h.founderName || 'Not Assigned'}`]),
-      ['__add_new__', '+ Add New Hospital...']
-    ]);
+      ...hospitalsList.map((h) => [String(h.id), `${h.name} · Founder: ${h.founderName || 'Not Assigned'}`])
+    ];
+    if (adminProfile?.isFounder) hospitalOpts.push(['__add_new__', '+ Add New Hospital...']);
+    addFilterSelect(actions, 'Hospital & Founder', 'hospitalDirectorySelect', selectedHospitalDirectoryFilter, hospitalOpts);
     const addBtn = toolbar.querySelector('button[data-action="add-hospital"]');
     if (addBtn) actions.append(addBtn);
     toolbar.append(actions);
@@ -1657,7 +1664,7 @@ function enterApplication(admin) {
   loadDepartments();
   loadInvoices();
   loadHospitals();
-  if (new URLSearchParams(window.location.search).get('register') === 'hospital') {
+  if (new URLSearchParams(window.location.search).get('register') === 'hospital' && adminProfile?.isFounder) {
     currentPage = 'hospitals';
     render();
     openDataModal('hospital');

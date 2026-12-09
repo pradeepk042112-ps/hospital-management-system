@@ -2544,6 +2544,7 @@ app.get('/api/hospitals', async (req, res) => {
 });
 
 app.post('/api/hospitals', async (req, res) => {
+  if (!requireFounder(req, res)) return;
   const body = req.body || {};
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   const hospitalType = body.hospitalType === 'government' ? 'government' : 'private';
@@ -2696,6 +2697,7 @@ app.patch('/api/hospitals/current', async (req, res) => {
 });
 
 app.post('/api/hospitals/:id/founder', async (req, res) => {
+  if (!requireFounder(req, res)) return;
   const hospitalId = Number(req.params.id);
   const founderName = typeof req.body?.founderName === 'string' ? req.body.founderName.trim() : '';
   const founderEmail = typeof req.body?.founderEmail === 'string' ? req.body.founderEmail.trim().toLowerCase() : '';
