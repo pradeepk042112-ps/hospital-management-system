@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>ArogyaDesk | Hospital Staff &amp; Founder Portal</title>
-  <link rel="stylesheet" href="style.css?v=founder-select-20261209" />
-  <script src="script.js?v=founder-select-20261209" defer></script>
+  <link rel="stylesheet" href="style.css?v=facilities-20261209" />
+  <script src="script.js?v=facilities-20261209" defer></script>
 </head>
 <body data-portal="staff">
   <main class="auth-screen" id="authScreen" aria-labelledby="authTitle">
@@ -69,6 +69,29 @@
             <div class="form-row">
               <label class="form-field" id="authHospitalStateField">State (optional)<input name="state" maxlength="100" placeholder="e.g. Uttar Pradesh" /></label>
               <label class="form-field" id="authHospitalPhoneField">Hospital helpline (optional)<input name="hospitalPhone" maxlength="20" placeholder="e.g. 0522-2234100" /></label>
+            </div>
+            <div class="facility-box" id="authHospitalFacilitiesBox">
+              <span class="facility-box-title">Hospital facilities &amp; capacity (helps patients pick the right hospital)</span>
+              <div class="form-row">
+                <label class="form-field">Total beds (optional)<input name="totalBeds" type="number" min="0" max="100000" placeholder="e.g. 120" /></label>
+                <label class="form-field">ICU beds (optional)<input name="icuBeds" type="number" min="0" max="50000" placeholder="e.g. 20" /></label>
+              </div>
+              <label class="form-field">Accreditation / Hospital level (optional)<input name="accreditation" maxlength="120" placeholder="e.g. NABH Accredited / Multi-Specialty" /></label>
+              <div class="facility-grid">
+                <label class="facility-checkbox"><input type="checkbox" name="facilities" value="24x7 Emergency" checked /> 24x7 Emergency</label>
+                <label class="facility-checkbox"><input type="checkbox" name="facilities" value="ICU & Ventilator" /> ICU &amp; Ventilator</label>
+                <label class="facility-checkbox"><input type="checkbox" name="facilities" value="NICU (Newborn ICU)" /> NICU (Newborn)</label>
+                <label class="facility-checkbox"><input type="checkbox" name="facilities" value="CT Scan & MRI" /> CT Scan &amp; MRI</label>
+                <label class="facility-checkbox"><input type="checkbox" name="facilities" value="Blood Bank" /> Blood Bank</label>
+                <label class="facility-checkbox"><input type="checkbox" name="facilities" value="Operation Theatre" /> Operation Theatre</label>
+                <label class="facility-checkbox"><input type="checkbox" name="facilities" value="Pathology & Lab" checked /> Pathology &amp; Lab</label>
+                <label class="facility-checkbox"><input type="checkbox" name="facilities" value="24x7 Pharmacy" checked /> 24x7 Pharmacy</label>
+                <label class="facility-checkbox"><input type="checkbox" name="facilities" value="Ambulance Service" /> Ambulance</label>
+                <label class="facility-checkbox"><input type="checkbox" name="facilities" value="Dialysis Unit" /> Dialysis Unit</label>
+                <label class="facility-checkbox"><input type="checkbox" name="facilities" value="Ayushman Bharat / Cashless" /> Ayushman / Cashless</label>
+              </div>
+              <label class="form-field">Other facilities (comma-separated, optional)<input name="customFacilities" maxlength="250" placeholder="e.g. Cath Lab, Physiotherapy" /></label>
+              <label class="form-field">Hospital highlights for patients (optional)<textarea name="about" rows="2" maxlength="1000" placeholder="Briefly describe specialties & care quality..."></textarea></label>
             </div>
           </div>
           <label class="form-field" id="authEmailField">Email address<input name="email" type="email" maxlength="150" autocomplete="email" placeholder="admin@hospital.org" /></label>

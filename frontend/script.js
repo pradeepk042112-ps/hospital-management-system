@@ -122,6 +122,45 @@ const authJoinHospitalField = document.getElementById('authJoinHospitalField');
 const authStaffRoleField = document.getElementById('authStaffRoleField');
 const authHospitalMetaRow = document.getElementById('authHospitalMetaRow');
 const authHospitalExtraRow = document.getElementById('authHospitalExtraRow');
+const HOSPITAL_FACILITY_OPTIONS = [
+  '24x7 Emergency',
+  'ICU & Ventilator',
+  'NICU (Newborn ICU)',
+  'CT Scan & MRI',
+  'Blood Bank',
+  'Operation Theatre',
+  'Pathology & Lab',
+  '24x7 Pharmacy',
+  'Ambulance Service',
+  'Dialysis Unit',
+  'Ayushman Bharat / Cashless'
+];
+
+function facilityCheckboxesMarkup(selectedList = ['24x7 Emergency', 'Pathology & Lab', '24x7 Pharmacy']) {
+  const selectedSet = new Set((selectedList || []).map((f) => String(f).toLowerCase()));
+  const customFacilities = (selectedList || []).filter(
+    (f) => !HOSPITAL_FACILITY_OPTIONS.some((opt) => opt.toLowerCase() === String(f).toLowerCase())
+  );
+  return {
+    html: HOSPITAL_FACILITY_OPTIONS.map((opt) =>
+      `<label class="facility-checkbox"><input type="checkbox" name="facilities" value="${safe(opt)}" ${selectedSet.has(opt.toLowerCase()) ? 'checked' : ''} /> ${safe(opt)}</label>`
+    ).join(''),
+    custom: customFacilities.join(', ')
+  };
+}
+
+function readFacilitiesFromForm(formElement) {
+  if (!formElement) return {};
+  const data = new FormData(formElement);
+  return {
+    facilities: data.getAll('facilities').map((v) => String(v).trim()).filter(Boolean),
+    customFacilities: String(data.get('customFacilities') || '').trim(),
+    totalBeds: String(data.get('totalBeds') || '').trim(),
+    icuBeds: String(data.get('icuBeds') || '').trim(),
+    accreditation: String(data.get('accreditation') || '').trim(),
+    about: String(data.get('about') || '').trim()
+  };
+}
 const authStaffPinField = document.getElementById('authStaffPinField');
 const authStaffPinLabel = document.getElementById('authStaffPinLabel');
 const authStaffPinHint = document.getElementById('authStaffPinHint');
@@ -378,6 +417,18 @@ function hospitalsView() {
           const assignFounderBtn = !hospital.founderName
             ? `<button class="button button-primary btn-sm" type="button" data-action="assign-founder" data-id="${hospital.id}" data-name="${safe(hospital.name)}">Assign Main Founder</button>`
             : '';
+          const editFacBtn = hospital.isCurrent && adminProfile?.isFounder
+            ? '<button class="button button-quiet btn-sm" type="button" data-action="edit-hospital-facilities">Edit Facilities</button>'
+            : '';
+          const statsParts = [
+            hospital.totalBeds !== null ? `Beds: <strong>${hospital.totalBeds}</strong>` : '',
+            hospital.icuBeds !== null ? `ICU: <strong>${hospital.icuBeds}</strong>` : '',
+            `Doctors: <strong>${hospital.doctorCount ?? 0}</strong>`,
+            hospital.minFee !== null ? `OPD from: <strong>${hospital.minFee === 0 ? 'Free' : formatCurrency(hospital.minFee)}</strong>` : ''
+          ].filter(Boolean);
+          const facilityPills = (hospital.facilities || []).length
+            ? `<div class="facility-tags">${hospital.facilities.map((f) => `<span class="facility-pill">${safe(f)}</span>`).join('')}</div>`
+            : '';
           return `<article class="hospital-card${hospital.isCurrent ? ' selected' : ''}">
             <div class="hospital-card-top">
               <h3>${safe(hospital.name)}</h3>
@@ -386,11 +437,15 @@ function hospitalsView() {
             <div class="hospital-meta">
               <span>${safe(loc)}</span>
               ${hospital.phone ? `<span>Helpline: ${safe(hospital.phone)}</span>` : ''}
+              ${hospital.accreditation ? `<span>${safe(hospital.accreditation)}</span>` : ''}
               <span>${founderMarkup}</span>
             </div>
+            ${statsParts.length ? `<div class="hospital-stats-row">${statsParts.map((s) => `<span>${s}</span>`).join('')}</div>` : ''}
+            ${facilityPills}
+            ${hospital.about ? `<p class="hospital-about">${safe(hospital.about)}</p>` : ''}
             <div class="hospital-card-footer">
               <span>${hospital.isCurrent ? '<span class="admin-you">Current Workspace</span>' : (hospital.pinConfigured ? '<span class="admin-you">Staff PIN Active</span>' : '<span class="admin-badge-revoked">PIN Pending</span>')}</span>
-              ${assignFounderBtn || `<span>${hospital.createdAt ? `Added ${formatDate(hospital.createdAt)}` : ''}</span>`}
+              ${editFacBtn || assignFounderBtn || `<span>${hospital.createdAt ? `Added ${formatDate(hospital.createdAt)}` : ''}</span>`}
             </div>
           </article>`;
         }).join('')
@@ -399,7 +454,10 @@ function hospitalsView() {
 }
 
 function settingsView() {
-  return `<div class="section-toolbar"><div><h2>Settings</h2><p>Manage display preferences, Staff PIN, and hospitals.</p></div><button class="button button-primary" type="button" data-action="add-hospital"><span>+</span> Add hospital</button></div>
+  const editFacilitiesBtn = adminProfile?.isFounder
+    ? '<button class="button button-quiet" type="button" data-action="edit-hospital-facilities">Edit Hospital Facilities</button>'
+    : '';
+  return `<div class="section-toolbar"><div><h2>Settings</h2><p>Manage display preferences, Staff PIN, and hospital facilities.</p></div><div class="section-actions">${editFacilitiesBtn}<button class="button button-primary" type="button" data-action="add-hospital"><span>+</span> Add hospital</button></div></div>
     <div class="settings-layout">
       <form class="panel settings-form" id="settingsForm">
         <div class="settings-section"><h3>Display preferences</h3><p>These choices are saved in this browser.</p>
@@ -835,31 +893,71 @@ function openDataModal(type, record = null) {
     },
     hospital: {
       eyebrow: 'HOSPITAL REGISTRATION',
-      title: 'Add a new hospital',
-      intro: 'The new hospital is seeded with clinical departments & doctors and appears in the Patient Directory.',
+      title: 'Add a new hospital & facilities',
+      intro: 'The new hospital and its facilities are published on the Patient Directory so patients can compare and book.',
       submit: 'Create hospital',
-      fields: `<label class="form-field">Hospital name<input name="name" required maxlength="150" placeholder="e.g. Apex Medical Center" /></label>
-        <div class="form-row">
-          <label class="form-field">Category<select name="hospitalType" required><option value="private">Private / Multi-Specialty</option><option value="government">Government Hospital / CHC</option></select></label>
-          <label class="form-field">City (optional)<input name="city" maxlength="100" placeholder="e.g. Lucknow" /></label>
-        </div>
-        <label class="form-field">Address (optional)<input name="address" maxlength="255" placeholder="e.g. Gomti Nagar, Sector 6" /></label>
-        <div class="form-row">
-          <label class="form-field">State (optional)<input name="state" maxlength="100" placeholder="e.g. Uttar Pradesh" /></label>
-          <label class="form-field">Helpline phone (optional)<input name="phone" maxlength="20" placeholder="e.g. 0522-4012300" /></label>
-        </div>
-        <label class="form-field">Hospital Staff PIN (4–20 characters)<input name="staffPin" type="password" required minlength="4" maxlength="20" autocomplete="off" placeholder="Secret PIN for this hospital's staff &amp; doctors" /></label>
-        <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line-soft)">
-          <strong style="display:block;font-size:13px;color:var(--navy);margin-bottom:8px">Main Founder details for this hospital</strong>
-          <div style="display:grid;gap:10px">
-            <label class="form-field">Founder full name<input name="founderName" required maxlength="100" placeholder="e.g. Dr. Rajesh Sharma" /></label>
-            <label class="form-field">Founder email<input name="founderEmail" required type="email" maxlength="150" placeholder="founder@hospital.org" /></label>
-            <div class="form-row">
-              <label class="form-field">Founder mobile<input name="founderPhone" required type="tel" maxlength="20" placeholder="9876543210" /></label>
-              <label class="form-field">Founder password<input name="founderPassword" required type="password" minlength="6" maxlength="200" placeholder="Min 6 characters" /></label>
-            </div>
+      fields: (() => {
+        const fac = facilityCheckboxesMarkup();
+        return `<label class="form-field">Hospital name<input name="name" required maxlength="150" placeholder="e.g. Apex Medical Center" /></label>
+          <div class="form-row">
+            <label class="form-field">Category<select name="hospitalType" required><option value="private">Private / Multi-Specialty</option><option value="government">Government Hospital / CHC</option></select></label>
+            <label class="form-field">City (optional)<input name="city" maxlength="100" placeholder="e.g. Lucknow" /></label>
           </div>
-        </div>`
+          <label class="form-field">Address (optional)<input name="address" maxlength="255" placeholder="e.g. Gomti Nagar, Sector 6" /></label>
+          <div class="form-row">
+            <label class="form-field">State (optional)<input name="state" maxlength="100" placeholder="e.g. Uttar Pradesh" /></label>
+            <label class="form-field">Helpline phone (optional)<input name="phone" maxlength="20" placeholder="e.g. 0522-4012300" /></label>
+          </div>
+          <div class="facility-box">
+            <span class="facility-box-title">Hospital facilities &amp; bed capacity</span>
+            <div class="form-row">
+              <label class="form-field">Total beds<input name="totalBeds" type="number" min="0" max="100000" placeholder="e.g. 120" /></label>
+              <label class="form-field">ICU beds<input name="icuBeds" type="number" min="0" max="50000" placeholder="e.g. 20" /></label>
+            </div>
+            <label class="form-field">Accreditation (optional)<input name="accreditation" maxlength="120" placeholder="e.g. NABH Accredited" /></label>
+            <div class="facility-grid">${fac.html}</div>
+            <label class="form-field">Other facilities (comma-separated)<input name="customFacilities" maxlength="250" placeholder="e.g. Cath Lab, Trauma Center" /></label>
+            <label class="form-field">About hospital (for patients)<textarea name="about" rows="2" maxlength="1000" placeholder="Specialties and care facilities..."></textarea></label>
+          </div>
+          <label class="form-field" style="margin-top:8px">Hospital Staff PIN (4–20 characters)<input name="staffPin" type="password" required minlength="4" maxlength="20" autocomplete="off" placeholder="Secret PIN for this hospital's staff &amp; doctors" /></label>
+          <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line-soft)">
+            <strong style="display:block;font-size:13px;color:var(--navy);margin-bottom:8px">Main Founder details for this hospital</strong>
+            <div style="display:grid;gap:10px">
+              <label class="form-field">Founder full name<input name="founderName" required maxlength="100" placeholder="e.g. Dr. Rajesh Sharma" /></label>
+              <label class="form-field">Founder email<input name="founderEmail" required type="email" maxlength="150" placeholder="founder@hospital.org" /></label>
+              <div class="form-row">
+                <label class="form-field">Founder mobile<input name="founderPhone" required type="tel" maxlength="20" placeholder="9876543210" /></label>
+                <label class="form-field">Founder password<input name="founderPassword" required type="password" minlength="6" maxlength="200" placeholder="Min 6 characters" /></label>
+              </div>
+            </div>
+          </div>`;
+      })()
+    },
+    editFacilities: {
+      eyebrow: 'FOUNDER HOSPITAL PROFILE',
+      title: 'Update Hospital Facilities',
+      intro: 'Keep your hospital beds, facilities, and details updated so patients can choose the right hospital.',
+      submit: 'Save facilities',
+      fields: (() => {
+        const fac = facilityCheckboxesMarkup(record?.facilities || []);
+        return `<label class="form-field">Hospital<input name="hospitalNameReadonly" readonly value="${safe(record?.name || adminProfile?.hospitalName || '')}" /></label>
+          <div class="form-row">
+            <label class="form-field">Total beds<input name="totalBeds" type="number" min="0" max="100000" value="${safe(record?.totalBeds ?? '')}" /></label>
+            <label class="form-field">ICU beds<input name="icuBeds" type="number" min="0" max="50000" value="${safe(record?.icuBeds ?? '')}" /></label>
+          </div>
+          <label class="form-field">Accreditation / level<input name="accreditation" maxlength="120" value="${safe(record?.accreditation || '')}" placeholder="e.g. NABH Accredited" /></label>
+          <div class="facility-box">
+            <span class="facility-box-title">Available medical facilities</span>
+            <div class="facility-grid">${fac.html}</div>
+            <label class="form-field">Additional facilities (comma-separated)<input name="customFacilities" maxlength="250" value="${safe(fac.custom)}" placeholder="e.g. Cath Lab, Physiotherapy" /></label>
+          </div>
+          <div class="form-row">
+            <label class="form-field">City<input name="city" maxlength="100" value="${safe(record?.city || '')}" /></label>
+            <label class="form-field">Helpline phone<input name="phone" maxlength="20" value="${safe(record?.phone || '')}" /></label>
+          </div>
+          <label class="form-field">Address<input name="address" maxlength="255" value="${safe(record?.address || '')}" /></label>
+          <label class="form-field">Hospital highlights for patients<textarea name="about" rows="2" maxlength="1000" placeholder="Specialties and care highlights...">${safe(record?.about || '')}</textarea></label>`;
+      })()
     },
     founder: {
       eyebrow: 'MAIN FOUNDER',
@@ -885,12 +983,19 @@ function openDataModal(type, record = null) {
   dataForm.reset();
   dataModalEyebrow.textContent = configuration.eyebrow;
   const isAssignFounder = type === 'founder';
-  dataModalTitle.textContent = isAssignFounder ? `Assign Founder · ${record?.name || 'Hospital'}` : (record ? `Edit ${type}` : configuration.title);
-  dataModalIntro.textContent = isAssignFounder ? configuration.intro : (record ? 'Update this record in the hospital database.' : configuration.intro);
+  const isEditFacilities = type === 'editFacilities';
+  dataModalTitle.textContent = isAssignFounder
+    ? `Assign Founder · ${record?.name || 'Hospital'}`
+    : isEditFacilities
+      ? `Facilities · ${record?.name || 'Hospital'}`
+      : (record ? `Edit ${type}` : configuration.title);
+  dataModalIntro.textContent = (isAssignFounder || isEditFacilities) ? configuration.intro : (record ? 'Update this record in the hospital database.' : configuration.intro);
   dataModalSubmit.innerHTML = `${configuration.submit} <span>→</span>`;
   dataModalFields.innerHTML = configuration.fields;
-  if (record && !isAssignFounder) dataModalSubmit.textContent = 'Save changes';
-  if (record && isAssignFounder) {
+  if (record && !isAssignFounder && !isEditFacilities) dataModalSubmit.textContent = 'Save changes';
+  if (isEditFacilities) {
+    // Values already populated inline in markup
+  } else if (record && isAssignFounder) {
     if (dataForm.elements.namedItem('hospitalId')) dataForm.elements.namedItem('hospitalId').value = record.id;
     if (dataForm.elements.namedItem('hospitalLabel')) dataForm.elements.namedItem('hospitalLabel').value = record.name;
   } else if (record) {
@@ -1312,7 +1417,7 @@ function updateAuthRegisterSubmode() {
 
   if (authHospitalField) authHospitalField.hidden = !isNew;
   if (authHospitalMetaRow) authHospitalMetaRow.hidden = !isNew;
-  if (authHospitalExtraRow) authHospitalExtraRow.hidden = !isNew;
+  if (authHospitalExtraRow) authHospitalExtraRow.hidden = !(isNew || isClaim);
   if (authJoinHospitalField) authJoinHospitalField.hidden = isNew;
   if (authStaffRoleField) authStaffRoleField.hidden = !isJoin;
   if (authForm.elements.hospitalName) authForm.elements.hospitalName.required = isNew;
@@ -1716,6 +1821,15 @@ document.addEventListener('click', (event) => {
   if (action === 'add-doctor') { openDataModal('doctor'); return; }
   if (action === 'add-department') { openDataModal('department'); return; }
   if (action === 'add-hospital') { openDataModal('hospital'); return; }
+  if (action === 'edit-hospital-facilities') {
+    const currentHosp = hospitalsList.find((h) => h.isCurrent || Number(h.id) === Number(adminProfile?.hospitalId)) || {
+      id: adminProfile?.hospitalId,
+      name: adminProfile?.hospitalName,
+      facilities: []
+    };
+    openDataModal('editFacilities', currentHosp);
+    return;
+  }
   if (action === 'assign-founder') {
     openDataModal('founder', { id: Number(actionElement.dataset.id), name: actionElement.dataset.name });
     return;
@@ -2051,6 +2165,7 @@ authForm?.addEventListener('submit', async (event) => {
       const address = String(data.get('address') || '').trim();
       const state = String(data.get('state') || '').trim();
       const hospitalPhone = String(data.get('hospitalPhone') || '').trim();
+      const facilityFields = readFacilitiesFromForm(authForm);
       const staffRole = String(data.get('staffRole') || 'Doctor');
       const result = await apiRequest('auth/register', {
         method: 'POST',
@@ -2068,6 +2183,7 @@ authForm?.addEventListener('submit', async (event) => {
           address,
           state,
           hospitalPhone,
+          ...facilityFields,
           staffRole
         })
       });
@@ -2399,7 +2515,7 @@ dataForm?.addEventListener('submit', async (event) => {
   const submitButton = dataForm.querySelector('button[type="submit"]');
   const dataType = activeDataType;
   const editedRecord = activeDataRecord;
-  const method = editedRecord ? 'PATCH' : 'POST';
+  const method = (editedRecord || dataType === 'editFacilities') ? 'PATCH' : 'POST';
   let endpoint;
   let payload;
   submitButton.disabled = true;
@@ -2450,7 +2566,16 @@ dataForm?.addEventListener('submit', async (event) => {
       founderName: String(data.get('founderName') || '').trim(),
       founderEmail: String(data.get('founderEmail') || '').trim(),
       founderPhone: normalizeMobilePhone(String(data.get('founderPhone') || '').trim()),
-      founderPassword: String(data.get('founderPassword') || '')
+      founderPassword: String(data.get('founderPassword') || ''),
+      ...readFacilitiesFromForm(dataForm)
+    };
+  } else if (dataType === 'editFacilities') {
+    endpoint = 'hospitals/current';
+    payload = {
+      city: String(data.get('city') || '').trim(),
+      address: String(data.get('address') || '').trim(),
+      phone: String(data.get('phone') || '').trim(),
+      ...readFacilitiesFromForm(dataForm)
     };
   } else if (dataType === 'founder') {
     const targetHospitalId = Number(data.get('hospitalId'));
@@ -2477,12 +2602,13 @@ dataForm?.addEventListener('submit', async (event) => {
       method,
       body: JSON.stringify(payload)
     });
-    const pageForType = { doctor: 'doctors', department: 'departments', patient: 'patients', hospital: 'hospitals', founder: 'hospitals', invoice: 'billing' };
+    const pageForType = { doctor: 'doctors', department: 'departments', patient: 'patients', hospital: 'hospitals', editFacilities: 'hospitals', founder: 'hospitals', invoice: 'billing' };
     const messageForType = {
       doctor: editedRecord ? 'Doctor updated in the database.' : 'Doctor saved to the database.',
       department: editedRecord ? 'Department updated in the database.' : 'Department saved to the database.',
       patient: editedRecord ? 'Patient updated in the database.' : 'Patient saved to the database.',
-      hospital: saved.message || 'New hospital added and seeded with doctors & departments.',
+      hospital: saved.message || 'New hospital & facilities added to the Patient Directory.',
+      editFacilities: saved.message || 'Hospital facilities updated.',
       founder: saved.message || 'Main Founder assigned to hospital.',
       invoice: editedRecord ? 'Invoice updated in the database.' : 'Invoice saved to the database.'
     };
@@ -2508,7 +2634,7 @@ dataForm?.addEventListener('submit', async (event) => {
       patients = replaceOrAdd(patients);
       patientsError = '';
       patientsLoading = false;
-    } else if (dataType === 'hospital' || dataType === 'founder') {
+    } else if (dataType === 'hospital' || dataType === 'founder' || dataType === 'editFacilities') {
       await loadHospitals();
     } else {
       invoices = replaceOrAdd(invoices);
@@ -2590,6 +2716,8 @@ const publicDoctorsHeading = document.getElementById('publicDoctorsHeading');
 const publicDoctorsSubtitle = document.getElementById('publicDoctorsSubtitle');
 let publicDoctorsCache = [];
 const publicHospitalSearch = document.getElementById('publicHospitalSearch');
+const publicFacilityFilter = document.getElementById('publicFacilityFilter');
+const publicHospitalSort = document.getElementById('publicHospitalSort');
 const publicSelectedHospitalBanner = document.getElementById('publicSelectedHospitalBanner');
 const publicFeeSummary = document.getElementById('publicFeeSummary');
 const publicPaymentField = document.getElementById('publicPaymentField');
@@ -2781,19 +2909,46 @@ function renderPublicHospitalDirectory() {
   if (!publicHospitalList) return;
   const selectedId = String(publicBookingForm.elements.hospitalId.value || '');
   const query = (publicHospitalSearch?.value || '').trim().toLowerCase();
+  const selectedFacility = publicFacilityFilter?.value || 'all';
+  const sortMode = publicHospitalSort?.value || 'recommended';
+
   const filtered = publicHospitalsCache.filter((hospital) => {
     const typeMatch = publicHospitalFilter === 'all' || (hospital.hospitalType || 'private') === publicHospitalFilter;
-    const text = `${hospital.name} ${hospital.city || ''} ${hospital.state || ''} ${hospital.address || ''}`.toLowerCase();
-    return typeMatch && (!query || text.includes(query));
+    const facList = Array.isArray(hospital.facilities) ? hospital.facilities : [];
+    const facilityMatch = selectedFacility === 'all' ||
+      facList.some((f) => f.toLowerCase().includes(selectedFacility.toLowerCase()));
+    const text = `${hospital.name} ${hospital.city || ''} ${hospital.state || ''} ${hospital.address || ''} ${hospital.accreditation || ''} ${facList.join(' ')}`.toLowerCase();
+    return typeMatch && facilityMatch && (!query || text.includes(query));
   });
+
+  filtered.sort((a, b) => {
+    if (sortMode === 'beds') return Number(b.totalBeds || 0) - Number(a.totalBeds || 0);
+    if (sortMode === 'fee') {
+      const feeA = a.minFee === null || a.minFee === undefined ? 999999 : Number(a.minFee);
+      const feeB = b.minFee === null || b.minFee === undefined ? 999999 : Number(b.minFee);
+      return feeA - feeB;
+    }
+    return (b.facilities?.length || 0) - (a.facilities?.length || 0) || Number(b.totalBeds || 0) - Number(a.totalBeds || 0);
+  });
+
   if (!filtered.length) {
-    publicHospitalList.innerHTML = '<div class="panel empty-state">No hospitals match your filter or search.</div>';
+    publicHospitalList.innerHTML = '<div class="panel empty-state">No hospitals match your facility filter or search.</div>';
     return;
   }
   publicHospitalList.innerHTML = filtered.map((hospital) => {
     const isGov = hospital.hospitalType === 'government';
     const isSelected = String(hospital.id) === selectedId;
     const locationText = [hospital.address, hospital.city, hospital.state].filter(Boolean).join(', ') || 'Registered hospital facility';
+    const facList = Array.isArray(hospital.facilities) ? hospital.facilities : [];
+    const statsParts = [
+      hospital.totalBeds !== null ? `Beds: <strong>${hospital.totalBeds}</strong>` : '',
+      hospital.icuBeds !== null ? `ICU: <strong>${hospital.icuBeds}</strong>` : '',
+      `Doctors: <strong>${hospital.doctorCount ?? 0}</strong>`,
+      hospital.minFee !== null ? `OPD: <strong>${hospital.minFee === 0 ? 'Free' : formatCurrency(hospital.minFee)}</strong>` : ''
+    ].filter(Boolean);
+    const facMarkup = facList.length
+      ? `<div class="facility-tags">${facList.map((f) => `<span class="facility-pill">${safe(f)}</span>`).join('')}</div>`
+      : '';
     return `<article class="hospital-card${isSelected ? ' selected' : ''}">
       <div class="hospital-card-top">
         <h3>${safe(hospital.name)}</h3>
@@ -2802,11 +2957,15 @@ function renderPublicHospitalDirectory() {
       <div class="hospital-meta">
         <span>${safe(locationText)}</span>
         ${hospital.phone ? `<span>Helpline: ${safe(hospital.phone)}</span>` : ''}
+        ${hospital.accreditation ? `<span>${safe(hospital.accreditation)}</span>` : ''}
         ${hospital.founderName ? `<span>Main Founder: <strong>${safe(hospital.founderName)}</strong></span>` : ''}
       </div>
+      ${statsParts.length ? `<div class="hospital-stats-row">${statsParts.map((s) => `<span>${s}</span>`).join('')}</div>` : ''}
+      ${facMarkup}
+      ${hospital.about ? `<p class="hospital-about">${safe(hospital.about)}</p>` : ''}
       <div class="hospital-card-footer">
         <span>${isGov ? 'Subsidized Govt OPD &amp; Emergency' : 'OPD &amp; Emergency Consultation'}</span>
-        <button type="button" class="button ${isSelected ? 'button-primary' : 'button-quiet'}" data-select-hospital="${hospital.id}">${isSelected ? 'Selected' : 'Select for booking'}</button>
+        <button type="button" class="button ${isSelected ? 'button-primary' : 'button-quiet'}" data-select-hospital="${hospital.id}">${isSelected ? 'Selected' : 'View Doctors & Book'}</button>
       </div>
     </article>`;
   }).join('');
@@ -2947,6 +3106,8 @@ async function loadPublicDoctors(hospitalId) {
 }
 
 publicHospitalSearch?.addEventListener('input', renderPublicHospitalDirectory);
+publicFacilityFilter?.addEventListener('change', renderPublicHospitalDirectory);
+publicHospitalSort?.addEventListener('change', renderPublicHospitalDirectory);
 document.querySelectorAll('[data-hospital-filter]').forEach((button) => {
   button.addEventListener('click', () => {
     publicHospitalFilter = button.dataset.hospitalFilter || 'all';

@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>ArogyaDesk | Patient OPD &amp; Appointment Portal</title>
-  <link rel="stylesheet" href="style.css?v=founder-select-20261209" />
-  <script src="script.js?v=founder-select-20261209" defer></script>
+  <link rel="stylesheet" href="style.css?v=facilities-20261209" />
+  <script src="script.js?v=facilities-20261209" defer></script>
 </head>
 <body data-portal="patient">
   <main class="auth-screen" id="authScreen" aria-labelledby="patientPortalHeading">
@@ -63,10 +63,35 @@
             <button type="button" class="portal-filter-btn" data-hospital-filter="private">Private Hospitals</button>
           </div>
           <label class="portal-search-box">
-            <span>Search</span>
-            <input id="publicHospitalSearch" type="search" placeholder="Hospital name or city..." aria-label="Search hospitals" />
+            <span>Facility</span>
+            <select id="publicFacilityFilter" aria-label="Filter by hospital facility">
+              <option value="all">All Facilities</option>
+              <option value="24x7 Emergency">24x7 Emergency</option>
+              <option value="ICU & Ventilator">ICU &amp; Ventilator</option>
+              <option value="NICU (Newborn ICU)">NICU (Newborn ICU)</option>
+              <option value="CT Scan & MRI">CT Scan &amp; MRI</option>
+              <option value="Blood Bank">Blood Bank</option>
+              <option value="Operation Theatre">Operation Theatre</option>
+              <option value="Pathology & Lab">Pathology &amp; Lab</option>
+              <option value="24x7 Pharmacy">24x7 Pharmacy</option>
+              <option value="Ambulance Service">Ambulance Service</option>
+              <option value="Dialysis Unit">Dialysis Unit</option>
+              <option value="Ayushman Bharat / Cashless">Ayushman / Cashless</option>
+            </select>
           </label>
-          <a class="button button-quiet" href="/staff?register=hospital">+ Add hospital</a>
+          <label class="portal-search-box">
+            <span>Sort</span>
+            <select id="publicHospitalSort" aria-label="Sort hospitals">
+              <option value="recommended">Most Facilities</option>
+              <option value="beds">Most Beds</option>
+              <option value="fee">Lowest OPD Fee</option>
+            </select>
+          </label>
+          <label class="portal-search-box">
+            <span>Search</span>
+            <input id="publicHospitalSearch" type="search" placeholder="Hospital, city, or facility..." aria-label="Search hospitals" />
+          </label>
+          <a class="button button-quiet" href="/staff?register=hospital">+ Add your hospital</a>
         </div>
       </div>
 

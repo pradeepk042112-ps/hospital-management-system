@@ -112,6 +112,26 @@ async function ensureAuthTables() {
       if (!pinUpdatedColumns.length) {
         await db.query('ALTER TABLE hospitals ADD COLUMN pin_updated_at TIMESTAMP NULL AFTER staff_pin_hash');
       }
+      const [facilitiesColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'facilities_text'");
+      if (!facilitiesColumns.length) {
+        await db.query('ALTER TABLE hospitals ADD COLUMN facilities_text TEXT NULL AFTER phone');
+      }
+      const [bedsColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'total_beds'");
+      if (!bedsColumns.length) {
+        await db.query('ALTER TABLE hospitals ADD COLUMN total_beds INT UNSIGNED NULL AFTER facilities_text');
+      }
+      const [icuBedsColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'icu_beds'");
+      if (!icuBedsColumns.length) {
+        await db.query('ALTER TABLE hospitals ADD COLUMN icu_beds INT UNSIGNED NULL AFTER total_beds');
+      }
+      const [accredColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'accreditation'");
+      if (!accredColumns.length) {
+        await db.query('ALTER TABLE hospitals ADD COLUMN accreditation VARCHAR(120) NULL AFTER icu_beds');
+      }
+      const [aboutColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'about'");
+      if (!aboutColumns.length) {
+        await db.query('ALTER TABLE hospitals ADD COLUMN about TEXT NULL AFTER accreditation');
+      }
       await db.query(
         'INSERT IGNORE INTO hospitals (id, name, hospital_type, address, city, state, phone) VALUES (1, ?, ?, ?, ?, ?, ?)',
         ['Metro Multi-Specialty Hospital', 'private', 'Sector 18, Link Road', 'Noida', 'Uttar Pradesh', '0120-4102200']
@@ -135,6 +155,21 @@ async function ensureAuthTables() {
         await db.execute(
           'INSERT IGNORE INTO hospitals (name, hospital_type, address, city, state, phone) VALUES (?, ?, ?, ?, ?, ?)',
           h
+        );
+      }
+      const defaultFacilityProfiles = [
+        ['Metro Multi-Specialty Hospital', '24x7 Emergency, ICU & Ventilator, CT Scan & MRI, Operation Theatre, Pathology & Lab, 24x7 Pharmacy, Ambulance Service, Ayushman Bharat / Cashless', 180, 28, 'NABH Accredited Multi-Specialty', 'Private multi-specialty center with modular OTs, cashless insurance desk, and rapid emergency triage.'],
+        ["KGMU (King George's Medical University), Lucknow", '24x7 Emergency, ICU & Ventilator, NICU (Newborn ICU), CT Scan & MRI, Blood Bank, Operation Theatre, Pathology & Lab, 24x7 Pharmacy, Ambulance Service, Dialysis Unit, Ayushman Bharat / Cashless', 4000, 250, 'Govt Medical University & Trauma Centre', 'Premier state medical university hospital with super-specialty trauma care, 24x7 blood bank, and subsidized ₹20 OPD.'],
+        ['BHU (Sir Sunderlal Hospital, IMS-BHU), Varanasi', '24x7 Emergency, ICU & Ventilator, NICU (Newborn ICU), CT Scan & MRI, Blood Bank, Operation Theatre, Pathology & Lab, 24x7 Pharmacy, Ambulance Service, Dialysis Unit, Ayushman Bharat / Cashless', 1500, 120, 'Central University Referral Hospital', 'Purvanchal tertiary care referral hospital under IMS-BHU offering subsidized specialist OPDs and ICU care.'],
+        ['District Government Hospital', '24x7 Emergency, ICU & Ventilator, Blood Bank, Pathology & Lab, 24x7 Pharmacy, Ambulance Service, Ayushman Bharat / Cashless', 300, 24, 'District Referral Hospital', 'Government district hospital with free emergency trauma care, blood bank, and maternal-child services.'],
+        ['State Medical College & Hospital', '24x7 Emergency, ICU & Ventilator, NICU (Newborn ICU), CT Scan & MRI, Blood Bank, Operation Theatre, Pathology & Lab, Ambulance Service, Ayushman Bharat / Cashless', 850, 65, 'State Teaching Hospital', 'State teaching hospital equipped with CT/MRI diagnostics, surgical theatres, and critical care units.'],
+        ['City Civil Government Hospital', '24x7 Emergency, Operation Theatre, Pathology & Lab, 24x7 Pharmacy, Ambulance Service, Ayushman Bharat / Cashless', 200, 14, 'Urban Civil Hospital', 'City civil general hospital providing accessible outpatient clinics, minor OT, and basic diagnostics.'],
+        ['Community Health Centre (CHC) Sector 4', '24x7 Emergency, Pathology & Lab, 24x7 Pharmacy, Ambulance Service, Ayushman Bharat / Cashless', 50, 4, 'Community Health Centre', 'Primary and community health center for general medicine, vaccinations, maternal care, and urgent referrals.']
+      ];
+      for (const [hName, fac, beds, icu, accred, aboutText] of defaultFacilityProfiles) {
+        await db.execute(
+          'UPDATE hospitals SET facilities_text = ?, total_beds = COALESCE(total_beds, ?), icu_beds = COALESCE(icu_beds, ?), accreditation = COALESCE(accreditation, ?), about = COALESCE(about, ?) WHERE name = ? AND facilities_text IS NULL',
+          [fac, beds, icu, accred, aboutText, hName]
         );
       }
       await db.query(`
@@ -730,6 +765,7 @@ app.post('/api/auth/register', async (req, res) => {
   const address = typeof req.body?.address === 'string' ? req.body.address.trim().slice(0, 255) : '';
   const state = typeof req.body?.state === 'string' ? req.body.state.trim().slice(0, 100) : '';
   const hospitalPhone = typeof req.body?.hospitalPhone === 'string' ? req.body.hospitalPhone.trim().slice(0, 20) : '';
+  const facilityData = normalizeFacilitiesInput(req.body || {});
   const staffRole = normalizeStaffRole(req.body?.staffRole || 'Doctor');
 
   if (!validAdminDetails(name, email, phone, password)) {
@@ -819,8 +855,16 @@ app.post('/api/auth/register', async (req, res) => {
       const staffPinHash = await hashPassword(staffPin);
       await connection.beginTransaction();
       await connection.execute(
-        'UPDATE hospitals SET staff_pin_hash = ?, pin_updated_at = NOW() WHERE id = ?',
-        [staffPinHash, targetHospital.id]
+        `UPDATE hospitals
+         SET staff_pin_hash = ?,
+             pin_updated_at = NOW(),
+             facilities_text = COALESCE(?, facilities_text),
+             total_beds = COALESCE(?, total_beds),
+             icu_beds = COALESCE(?, icu_beds),
+             accreditation = COALESCE(?, accreditation),
+             about = COALESCE(?, about)
+         WHERE id = ?`,
+        [staffPinHash, facilityData.facilitiesText, facilityData.totalBeds, facilityData.icuBeds, facilityData.accreditation, facilityData.about, targetHospital.id]
       );
       const [result] = await connection.execute(
         "INSERT INTO admins (name, email, mobile_phone, hospital_id, role, is_founder, status, password_hash) VALUES (?, ?, ?, ?, 'Founder', 1, 'active', ?)",
@@ -848,8 +892,8 @@ app.post('/api/auth/register', async (req, res) => {
       const staffPinHash = await hashPassword(staffPin);
       await connection.beginTransaction();
       const [hospitalResult] = await connection.execute(
-        'INSERT INTO hospitals (name, hospital_type, address, city, state, phone, staff_pin_hash, pin_updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())',
-        [hospitalName, hospitalType, address || null, city || null, state || null, hospitalPhone || null, staffPinHash]
+        'INSERT INTO hospitals (name, hospital_type, address, city, state, phone, facilities_text, total_beds, icu_beds, accreditation, about, staff_pin_hash, pin_updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
+        [hospitalName, hospitalType, address || null, city || null, state || null, hospitalPhone || null, facilityData.facilitiesText, facilityData.totalBeds, facilityData.icuBeds, facilityData.accreditation, facilityData.about, staffPinHash]
       );
       const hospitalId = hospitalResult.insertId;
       const [result] = await connection.execute(
@@ -1211,8 +1255,46 @@ app.post('/api/auth/reset-password', async (req, res) => {
   }
 });
 
+function normalizeFacilitiesInput(body) {
+  let list = [];
+  if (Array.isArray(body.facilities)) {
+    list = body.facilities.map((item) => String(item || '').trim());
+  } else if (typeof body.facilities === 'string') {
+    list = body.facilities.split(',').map((item) => item.trim());
+  }
+  if (typeof body.customFacilities === 'string' && body.customFacilities.trim()) {
+    list.push(...body.customFacilities.split(',').map((item) => item.trim()));
+  }
+  const seen = new Set();
+  const cleanList = [];
+  for (const item of list) {
+    if (!item || item.length > 80) continue;
+    const key = item.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      cleanList.push(item);
+    }
+    if (cleanList.length >= 25) break;
+  }
+  const totalBedsRaw = body.totalBeds === '' || body.totalBeds === null || body.totalBeds === undefined ? null : Number(body.totalBeds);
+  const icuBedsRaw = body.icuBeds === '' || body.icuBeds === null || body.icuBeds === undefined ? null : Number(body.icuBeds);
+  const totalBeds = Number.isInteger(totalBedsRaw) && totalBedsRaw >= 0 && totalBedsRaw <= 100000 ? totalBedsRaw : null;
+  const icuBeds = Number.isInteger(icuBedsRaw) && icuBedsRaw >= 0 && icuBedsRaw <= 50000 ? icuBedsRaw : null;
+  const accreditation = typeof body.accreditation === 'string' && body.accreditation.trim() ? body.accreditation.trim().slice(0, 120) : null;
+  const about = typeof body.about === 'string' && body.about.trim() ? body.about.trim().slice(0, 1000) : null;
+  return {
+    facilities: cleanList,
+    facilitiesText: cleanList.length ? cleanList.join(', ') : null,
+    totalBeds,
+    icuBeds,
+    accreditation,
+    about
+  };
+}
+
 async function fetchHospitalsWithFounders(currentHospitalId = null) {
   await ensureAuthTables();
+  await ensureDashboardTables();
   const hasCurrent = currentHospitalId !== null && Number.isInteger(Number(currentHospitalId));
   const orderSql = hasCurrent
     ? "ORDER BY (hospitals.id = ?) DESC, (hospitals.hospital_type = 'government') DESC, hospitals.name ASC"
@@ -1221,8 +1303,15 @@ async function fetchHospitalsWithFounders(currentHospitalId = null) {
   const [rows] = await db.execute(`
     SELECT hospitals.id, hospitals.name, hospitals.hospital_type AS hospitalType,
            hospitals.address, hospitals.city, hospitals.state, hospitals.phone,
+           hospitals.facilities_text AS facilitiesText,
+           hospitals.total_beds AS totalBeds,
+           hospitals.icu_beds AS icuBeds,
+           hospitals.accreditation,
+           hospitals.about,
            (hospitals.staff_pin_hash IS NOT NULL) AS pinConfigured,
            founders.name AS founderName,
+           COALESCE(doc_stats.doctorCount, 0) AS doctorCount,
+           doc_stats.minFee AS minFee,
            DATE_FORMAT(hospitals.created_at, '%Y-%m-%d') AS createdAt
     FROM hospitals
     LEFT JOIN (
@@ -1235,14 +1324,35 @@ async function fetchHospitalsWithFounders(currentHospitalId = null) {
         GROUP BY hospital_id
       ) f ON f.founder_id = a.id
     ) AS founders ON founders.hospital_id = hospitals.id
+    LEFT JOIN (
+      SELECT hospital_id,
+             COUNT(CASE WHEN employment_status = 'active' THEN 1 END) AS doctorCount,
+             MIN(CASE WHEN employment_status = 'active' AND service_type = 'appointment' THEN consultation_fee END) AS minFee
+      FROM doctors
+      GROUP BY hospital_id
+    ) AS doc_stats ON doc_stats.hospital_id = hospitals.id
     WHERE hospitals.active = 1
     ${orderSql}
   `, params);
   return rows.map((row) => ({
-    ...row,
+    id: row.id,
+    name: row.name,
+    hospitalType: row.hospitalType,
+    address: row.address,
+    city: row.city,
+    state: row.state,
+    phone: row.phone,
+    facilities: row.facilitiesText ? row.facilitiesText.split(',').map((s) => s.trim()).filter(Boolean) : [],
+    totalBeds: row.totalBeds !== null ? Number(row.totalBeds) : null,
+    icuBeds: row.icuBeds !== null ? Number(row.icuBeds) : null,
+    accreditation: row.accreditation || null,
+    about: row.about || null,
+    doctorCount: Number(row.doctorCount || 0),
+    minFee: row.minFee !== null && row.minFee !== undefined ? Number(row.minFee) : null,
     pinConfigured: Boolean(row.pinConfigured),
     hasFounder: Boolean(row.founderName),
     founderName: row.founderName || null,
+    createdAt: row.createdAt,
     ...(hasCurrent ? { isCurrent: Number(row.id) === Number(currentHospitalId) } : {})
   }));
 }
@@ -2416,6 +2526,7 @@ app.post('/api/hospitals', async (req, res) => {
   const city = typeof body.city === 'string' ? body.city.trim().slice(0, 100) : '';
   const state = typeof body.state === 'string' ? body.state.trim().slice(0, 100) : '';
   const phone = typeof body.phone === 'string' ? body.phone.trim().slice(0, 20) : '';
+  const facilityData = normalizeFacilitiesInput(body);
   const staffPin = normalizeStaffPin(body.staffPin);
 
   const founderName = typeof body.founderName === 'string' ? body.founderName.trim() : '';
@@ -2458,8 +2569,8 @@ app.post('/api/hospitals', async (req, res) => {
     const staffPinHash = await hashPassword(staffPin);
     await connection.beginTransaction();
     const [hResult] = await connection.execute(
-      'INSERT INTO hospitals (name, hospital_type, address, city, state, phone, staff_pin_hash, pin_updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())',
-      [name, hospitalType, address || null, city || null, state || null, phone || null, staffPinHash]
+      'INSERT INTO hospitals (name, hospital_type, address, city, state, phone, facilities_text, total_beds, icu_beds, accreditation, about, staff_pin_hash, pin_updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
+      [name, hospitalType, address || null, city || null, state || null, phone || null, facilityData.facilitiesText, facilityData.totalBeds, facilityData.icuBeds, facilityData.accreditation, facilityData.about, staffPinHash]
     );
     const hospitalId = hResult.insertId;
     if (hasAnyFounderField) {
@@ -2470,24 +2581,33 @@ app.post('/api/hospitals', async (req, res) => {
       );
     }
     await seedHospitalDefaults(connection, hospitalId);
-    const [[created]] = await connection.execute(`
-      SELECT id, name, hospital_type AS hospitalType, address, city, state, phone,
-             (staff_pin_hash IS NOT NULL) AS pinConfigured,
-             DATE_FORMAT(created_at, '%Y-%m-%d') AS createdAt
-      FROM hospitals WHERE id = ? LIMIT 1
-    `, [hospitalId]);
     await connection.commit();
-
-    res.status(201).json({
-      ...created,
-      pinConfigured: Boolean(created.pinConfigured),
+    const allHospitals = await fetchHospitalsWithFounders(req.admin?.hospital_id || 1);
+    const createdHospital = allHospitals.find((h) => Number(h.id) === Number(hospitalId)) || {
+      id: hospitalId,
+      name,
+      hospitalType,
+      address: address || null,
+      city: city || null,
+      state: state || null,
+      phone: phone || null,
+      facilities: facilityData.facilities,
+      totalBeds: facilityData.totalBeds,
+      icuBeds: facilityData.icuBeds,
+      accreditation: facilityData.accreditation,
+      about: facilityData.about,
+      pinConfigured: true,
       hasFounder: hasAnyFounderField,
       founderName: hasAnyFounderField ? founderName : null,
-      isCurrent: false,
+      isCurrent: false
+    };
+
+    res.status(201).json({
+      ...createdHospital,
       founderCreated: hasAnyFounderField,
       message: hasAnyFounderField
-        ? `${name} added with Founder (${founderName}), Staff PIN, and default doctors/departments.`
-        : `${name} added with Staff PIN and seeded doctors/departments. It is now visible on the Patient Directory.`
+        ? `${name} added with Founder (${founderName}), facilities, and seeded doctors/departments.`
+        : `${name} added with facilities and seeded doctors/departments.`
     });
   } catch (error) {
     if (connection) await connection.rollback().catch(() => {});
@@ -2498,6 +2618,55 @@ app.post('/api/hospitals', async (req, res) => {
     res.status(500).json({ message: 'Could not add this hospital.' });
   } finally {
     if (connection) connection.release();
+  }
+});
+
+app.patch('/api/hospitals/current', async (req, res) => {
+  if (!requireFounder(req, res)) return;
+  const body = req.body || {};
+  const hospitalId = req.admin.hospital_id;
+  const facilityData = normalizeFacilitiesInput(body);
+  const address = typeof body.address === 'string' ? body.address.trim().slice(0, 255) : undefined;
+  const city = typeof body.city === 'string' ? body.city.trim().slice(0, 100) : undefined;
+  const state = typeof body.state === 'string' ? body.state.trim().slice(0, 100) : undefined;
+  const phone = typeof body.phone === 'string' ? body.phone.trim().slice(0, 20) : undefined;
+
+  try {
+    await ensureAuthTables();
+    await db.execute(
+      `UPDATE hospitals
+       SET facilities_text = ?,
+           total_beds = ?,
+           icu_beds = ?,
+           accreditation = ?,
+           about = ?,
+           address = COALESCE(?, address),
+           city = COALESCE(?, city),
+           state = COALESCE(?, state),
+           phone = COALESCE(?, phone)
+       WHERE id = ? AND active = 1`,
+      [
+        facilityData.facilitiesText,
+        facilityData.totalBeds,
+        facilityData.icuBeds,
+        facilityData.accreditation,
+        facilityData.about,
+        address === undefined ? null : (address || null),
+        city === undefined ? null : (city || null),
+        state === undefined ? null : (state || null),
+        phone === undefined ? null : (phone || null),
+        hospitalId
+      ]
+    );
+    const list = await fetchHospitalsWithFounders(hospitalId);
+    const updated = list.find((h) => Number(h.id) === Number(hospitalId));
+    res.json({
+      ...updated,
+      message: 'Hospital facilities and information updated on the Patient Directory.'
+    });
+  } catch (error) {
+    console.error('Update hospital facilities error:', error.message);
+    res.status(500).json({ message: 'Could not update hospital facilities.' });
   }
 });
 
