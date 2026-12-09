@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>ArogyaDesk | Hospital Staff &amp; Founder Portal</title>
-  <link rel="stylesheet" href="style.css?v=add-hospital-20261209" />
-  <script src="script.js?v=add-hospital-20261209" defer></script>
+  <link rel="stylesheet" href="style.css?v=founder-select-20261209" />
+  <script src="script.js?v=founder-select-20261209" defer></script>
 </head>
 <body data-portal="staff">
   <main class="auth-screen" id="authScreen" aria-labelledby="authTitle">
@@ -34,9 +34,16 @@
         <p class="auth-intro" id="authIntro">Only hospital staff and doctors with the Hospital Staff PIN can sign in. Patients should use the Patient Portal.</p>
         <p class="auth-message" id="authMessage" role="status" aria-live="polite" hidden></p>
         <form id="authForm">
+          <label class="form-field" id="authLoginHospitalSelectField">Hospital &amp; Founder
+            <select name="loginHospitalSelect">
+              <option value="">All Hospitals (Sign in with Email / Mobile)</option>
+            </select>
+            <small class="field-hint" id="authLoginHospitalHint">View each hospital's Main Founder or pick "+ Add New Hospital".</small>
+          </label>
           <label class="form-field" id="authRegisterTypeField" hidden>Registration type
             <select name="registrationType">
-              <option value="new_hospital">Register a new hospital (Main Founder)</option>
+              <option value="new_hospital">Add a new hospital (Become Main Founder)</option>
+              <option value="claim_founder">Become Founder of an existing hospital</option>
               <option value="join_hospital">Join an existing hospital (Doctor / Staff with PIN)</option>
             </select>
           </label>

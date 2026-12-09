@@ -712,7 +712,12 @@ app.get('/api/auth/status', async (req, res) => {
 });
 
 app.post('/api/auth/register', async (req, res) => {
-  const registrationType = req.body?.registrationType === 'join_hospital' ? 'join_hospital' : 'new_hospital';
+  const rawRegType = req.body?.registrationType;
+  const registrationType = rawRegType === 'join_hospital'
+    ? 'join_hospital'
+    : rawRegType === 'claim_founder'
+      ? 'claim_founder'
+      : 'new_hospital';
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const phone = normalizeMobilePhone(req.body?.phone);
@@ -736,8 +741,9 @@ app.post('/api/auth/register', async (req, res) => {
   if (registrationType === 'new_hospital' && (!hospitalName || hospitalName.length > 150)) {
     return res.status(400).json({ message: 'Hospital name is required.' });
   }
-  if (registrationType === 'join_hospital' && (!Number.isInteger(hospitalIdInput) || hospitalIdInput <= 0)) {
-    return res.status(400).json({ message: 'Select the hospital you want to join.' });
+  if ((registrationType === 'join_hospital' || registrationType === 'claim_founder') &&
+      (!Number.isInteger(hospitalIdInput) || hospitalIdInput <= 0)) {
+    return res.status(400).json({ message: 'Select a hospital from the list.' });
   }
 
   let connection;
@@ -791,6 +797,46 @@ app.post('/api/auth/register', async (req, res) => {
         hospital_name: targetHospital.name,
         role: staffRole,
         is_founder: 0,
+        status: 'active',
+        pinConfigured: true
+      };
+    } else if (registrationType === 'claim_founder') {
+      const [hRows] = await connection.execute(
+        'SELECT id, name FROM hospitals WHERE id = ? AND active = 1 LIMIT 1',
+        [hospitalIdInput]
+      );
+      if (!hRows.length) {
+        return res.status(404).json({ message: 'Selected hospital was not found.' });
+      }
+      const targetHospital = hRows[0];
+      const [existingFounder] = await connection.execute(
+        "SELECT id FROM admins WHERE hospital_id = ? AND is_founder = 1 AND status = 'active' LIMIT 1",
+        [targetHospital.id]
+      );
+      if (existingFounder.length) {
+        return res.status(409).json({ message: 'This hospital already has a Main Founder. Choose "Join an existing hospital" with its Staff PIN.' });
+      }
+      const staffPinHash = await hashPassword(staffPin);
+      await connection.beginTransaction();
+      await connection.execute(
+        'UPDATE hospitals SET staff_pin_hash = ?, pin_updated_at = NOW() WHERE id = ?',
+        [staffPinHash, targetHospital.id]
+      );
+      const [result] = await connection.execute(
+        "INSERT INTO admins (name, email, mobile_phone, hospital_id, role, is_founder, status, password_hash) VALUES (?, ?, ?, ?, 'Founder', 1, 'active', ?)",
+        [name, email, phone, targetHospital.id, passwordHash]
+      );
+      await seedHospitalDefaults(connection, targetHospital.id);
+      adminId = result.insertId;
+      newAdmin = {
+        id: adminId,
+        name,
+        email,
+        mobile_phone: phone,
+        hospital_id: targetHospital.id,
+        hospital_name: targetHospital.name,
+        role: 'Founder',
+        is_founder: 1,
         status: 'active',
         pinConfigured: true
       };
@@ -1165,16 +1211,46 @@ app.post('/api/auth/reset-password', async (req, res) => {
   }
 });
 
+async function fetchHospitalsWithFounders(currentHospitalId = null) {
+  await ensureAuthTables();
+  const hasCurrent = currentHospitalId !== null && Number.isInteger(Number(currentHospitalId));
+  const orderSql = hasCurrent
+    ? "ORDER BY (hospitals.id = ?) DESC, (hospitals.hospital_type = 'government') DESC, hospitals.name ASC"
+    : "ORDER BY (hospitals.hospital_type = 'government') DESC, hospitals.name ASC";
+  const params = hasCurrent ? [Number(currentHospitalId)] : [];
+  const [rows] = await db.execute(`
+    SELECT hospitals.id, hospitals.name, hospitals.hospital_type AS hospitalType,
+           hospitals.address, hospitals.city, hospitals.state, hospitals.phone,
+           (hospitals.staff_pin_hash IS NOT NULL) AS pinConfigured,
+           founders.name AS founderName,
+           DATE_FORMAT(hospitals.created_at, '%Y-%m-%d') AS createdAt
+    FROM hospitals
+    LEFT JOIN (
+      SELECT a.hospital_id, a.name
+      FROM admins a
+      INNER JOIN (
+        SELECT hospital_id, MIN(id) AS founder_id
+        FROM admins
+        WHERE is_founder = 1 AND status = 'active'
+        GROUP BY hospital_id
+      ) f ON f.founder_id = a.id
+    ) AS founders ON founders.hospital_id = hospitals.id
+    WHERE hospitals.active = 1
+    ${orderSql}
+  `, params);
+  return rows.map((row) => ({
+    ...row,
+    pinConfigured: Boolean(row.pinConfigured),
+    hasFounder: Boolean(row.founderName),
+    founderName: row.founderName || null,
+    ...(hasCurrent ? { isCurrent: Number(row.id) === Number(currentHospitalId) } : {})
+  }));
+}
+
 // Public hospital directory and patient booking APIs
 app.get('/api/public/hospitals', async (req, res) => {
   try {
-    await ensureAuthTables();
-    const [rows] = await db.execute(`
-      SELECT id, name, hospital_type AS hospitalType, address, city, state, phone
-      FROM hospitals
-      WHERE active = 1
-      ORDER BY (hospital_type = 'government') DESC, name ASC
-    `);
+    const rows = await fetchHospitalsWithFounders(null);
     res.json(rows);
   } catch (error) {
     console.error('Public hospitals fetch error:', error.message);
@@ -2324,21 +2400,8 @@ res.status(500).json({ message: 'Departments load nahi ho paaye.' });
 // List & add hospitals (authenticated staff/founders)
 app.get('/api/hospitals', async (req, res) => {
   try {
-    await ensureAuthTables();
-    const currentHospitalId = req.admin?.hospital_id || 1;
-    const [rows] = await db.execute(`
-      SELECT id, name, hospital_type AS hospitalType, address, city, state, phone,
-             (staff_pin_hash IS NOT NULL) AS pinConfigured,
-             DATE_FORMAT(created_at, '%Y-%m-%d') AS createdAt
-      FROM hospitals
-      WHERE active = 1
-      ORDER BY (id = ?) DESC, (hospital_type = 'government') DESC, name ASC
-    `, [currentHospitalId]);
-    res.json(rows.map((row) => ({
-      ...row,
-      pinConfigured: Boolean(row.pinConfigured),
-      isCurrent: Number(row.id) === Number(currentHospitalId)
-    })));
+    const rows = await fetchHospitalsWithFounders(req.admin?.hospital_id || 1);
+    res.json(rows);
   } catch (error) {
     console.error('Hospitals fetch error:', error.message);
     res.status(500).json({ message: 'Hospitals could not be loaded.' });
@@ -2418,10 +2481,12 @@ app.post('/api/hospitals', async (req, res) => {
     res.status(201).json({
       ...created,
       pinConfigured: Boolean(created.pinConfigured),
+      hasFounder: hasAnyFounderField,
+      founderName: hasAnyFounderField ? founderName : null,
       isCurrent: false,
       founderCreated: hasAnyFounderField,
       message: hasAnyFounderField
-        ? `${name} added with Founder account, Staff PIN, and default doctors/departments.`
+        ? `${name} added with Founder (${founderName}), Staff PIN, and default doctors/departments.`
         : `${name} added with Staff PIN and seeded doctors/departments. It is now visible on the Patient Directory.`
     });
   } catch (error) {
@@ -2431,6 +2496,91 @@ app.post('/api/hospitals', async (req, res) => {
     }
     console.error('Add hospital error:', error.message);
     res.status(500).json({ message: 'Could not add this hospital.' });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+app.post('/api/hospitals/:id/founder', async (req, res) => {
+  const hospitalId = Number(req.params.id);
+  const founderName = typeof req.body?.founderName === 'string' ? req.body.founderName.trim() : '';
+  const founderEmail = typeof req.body?.founderEmail === 'string' ? req.body.founderEmail.trim().toLowerCase() : '';
+  const founderPhone = normalizeMobilePhone(req.body?.founderPhone);
+  const founderPassword = typeof req.body?.founderPassword === 'string' ? req.body.founderPassword : '';
+  const staffPin = normalizeStaffPin(req.body?.staffPin);
+
+  if (!Number.isInteger(hospitalId) || hospitalId <= 0) {
+    return res.status(400).json({ message: 'Valid hospital ID is required.' });
+  }
+  if (!validAdminDetails(founderName, founderEmail, founderPhone, founderPassword)) {
+    return res.status(400).json({ message: 'Enter valid Founder full name, email, 10-digit mobile number, and password (min 6 chars).' });
+  }
+  if (staffPin && !validStaffPin(staffPin)) {
+    return res.status(400).json({ message: 'Hospital Staff PIN must be 4 to 20 characters (no spaces).' });
+  }
+
+  let connection;
+  try {
+    await ensureAuthTables();
+    connection = await db.getConnection();
+    const [hRows] = await connection.execute(
+      'SELECT id, name, staff_pin_hash FROM hospitals WHERE id = ? AND active = 1 LIMIT 1',
+      [hospitalId]
+    );
+    if (!hRows.length) {
+      return res.status(404).json({ message: 'Hospital not found.' });
+    }
+    const targetHospital = hRows[0];
+    if (!targetHospital.staff_pin_hash && !staffPin) {
+      return res.status(400).json({ message: 'Set a Hospital Staff PIN (4 to 20 characters) along with the Founder account.' });
+    }
+
+    const [existingFounder] = await connection.execute(
+      "SELECT id FROM admins WHERE hospital_id = ? AND is_founder = 1 AND status = 'active' LIMIT 1",
+      [hospitalId]
+    );
+    if (existingFounder.length) {
+      return res.status(409).json({ message: 'This hospital already has a Main Founder.' });
+    }
+
+    const [dupAdmin] = await connection.execute(
+      'SELECT id FROM admins WHERE email = ? OR mobile_phone = ? LIMIT 1',
+      [founderEmail, founderPhone]
+    );
+    if (dupAdmin.length) {
+      return res.status(409).json({ message: 'This Founder email or mobile number is already registered.' });
+    }
+
+    const founderHash = await hashPassword(founderPassword);
+    await connection.beginTransaction();
+    if (staffPin) {
+      const pinHash = await hashPassword(staffPin);
+      await connection.execute(
+        'UPDATE hospitals SET staff_pin_hash = ?, pin_updated_at = NOW() WHERE id = ?',
+        [pinHash, hospitalId]
+      );
+    }
+    await connection.execute(
+      "INSERT INTO admins (name, email, mobile_phone, hospital_id, role, is_founder, status, password_hash) VALUES (?, ?, ?, ?, 'Founder', 1, 'active', ?)",
+      [founderName, founderEmail, founderPhone, hospitalId, founderHash]
+    );
+    await connection.commit();
+
+    res.status(201).json({
+      id: hospitalId,
+      name: targetHospital.name,
+      hasFounder: true,
+      founderName,
+      pinConfigured: true,
+      message: `${founderName} is now assigned as Main Founder of ${targetHospital.name}.`
+    });
+  } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
+    if (error.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ message: 'This Founder email or mobile number is already registered.' });
+    }
+    console.error('Assign hospital founder error:', error.message);
+    res.status(500).json({ message: 'Could not assign Main Founder to this hospital.' });
   } finally {
     if (connection) connection.release();
   }
