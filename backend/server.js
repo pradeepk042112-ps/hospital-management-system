@@ -2,7 +2,7 @@ const express = require('express');
 const mysql = require('mysql2/promise');
 const cors = require('cors');
 const path = require('path');
-const { randomBytes, randomInt, scrypt: scryptCallback, createHash, createHmac, timingSafeEqual } = require('crypto');
+const { randomBytes, randomInt, scrypt: scryptCallback, scryptSync, createHash, createHmac, createCipheriv, createDecipheriv, timingSafeEqual } = require('crypto');
 const { promisify } = require('util');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
@@ -254,6 +254,68 @@ async function ensureAuthTables() {
       if (!centralAdminCols.length) {
         await db.query('ALTER TABLE admins ADD COLUMN is_central_admin TINYINT(1) NOT NULL DEFAULT 0 AFTER is_founder');
       }
+      const [permCols] = await db.query("SHOW COLUMNS FROM admins LIKE 'permissions_json'");
+      if (!permCols.length) {
+        await db.query('ALTER TABLE admins ADD COLUMN permissions_json TEXT NULL AFTER is_central_admin');
+      }
+      const [mfaEnabledCols] = await db.query("SHOW COLUMNS FROM admins LIKE 'mfa_enabled'");
+      if (!mfaEnabledCols.length) {
+        await db.query('ALTER TABLE admins ADD COLUMN mfa_enabled TINYINT(1) NOT NULL DEFAULT 0 AFTER permissions_json');
+      }
+      const [mfaSecretCols] = await db.query("SHOW COLUMNS FROM admins LIKE 'mfa_secret'");
+      if (!mfaSecretCols.length) {
+        await db.query('ALTER TABLE admins ADD COLUMN mfa_secret VARCHAR(64) NULL AFTER mfa_enabled');
+      }
+      const [failCols] = await db.query("SHOW COLUMNS FROM admins LIKE 'failed_login_attempts'");
+      if (!failCols.length) {
+        await db.query('ALTER TABLE admins ADD COLUMN failed_login_attempts INT UNSIGNED NOT NULL DEFAULT 0 AFTER mfa_secret');
+      }
+      const [lockCols] = await db.query("SHOW COLUMNS FROM admins LIKE 'locked_until'");
+      if (!lockCols.length) {
+        await db.query('ALTER TABLE admins ADD COLUMN locked_until DATETIME NULL AFTER failed_login_attempts');
+      }
+      const [hospMfaCols] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'mfa_required'");
+      if (!hospMfaCols.length) {
+        await db.query('ALTER TABLE hospitals ADD COLUMN mfa_required TINYINT(1) NOT NULL DEFAULT 0 AFTER verification_status');
+      }
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS medical_record_audit_logs (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+          audit_code VARCHAR(32) NOT NULL,
+          hospital_id BIGINT UNSIGNED NOT NULL,
+          record_code VARCHAR(32) NULL,
+          actor_type ENUM('admin', 'patient', 'system') NOT NULL DEFAULT 'admin',
+          actor_id BIGINT UNSIGNED NULL,
+          actor_name VARCHAR(120) NOT NULL,
+          actor_role VARCHAR(60) NOT NULL DEFAULT 'Staff',
+          action VARCHAR(60) NOT NULL,
+          details VARCHAR(500) NULL,
+          ip_address VARCHAR(64) NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          UNIQUE KEY unique_audit_code (audit_code),
+          KEY idx_audit_hospital_time (hospital_id, created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS encrypted_backups (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+          backup_code VARCHAR(36) NOT NULL,
+          hospital_id BIGINT UNSIGNED NOT NULL,
+          backup_type ENUM('manual', 'scheduled') NOT NULL DEFAULT 'manual',
+          encryption_alg VARCHAR(32) NOT NULL DEFAULT 'aes-256-gcm',
+          iv_hex VARCHAR(64) NOT NULL,
+          auth_tag_hex VARCHAR(64) NOT NULL,
+          checksum_sha256 VARCHAR(64) NOT NULL,
+          encrypted_payload LONGTEXT NOT NULL,
+          summary_json TEXT NULL,
+          created_by_admin_id BIGINT UNSIGNED NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          UNIQUE KEY unique_backup_code (backup_code),
+          KEY idx_backup_hospital_time (hospital_id, created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
       await db.query('UPDATE admins SET is_central_admin = 1 WHERE id = 1');
       await db.query(`
         UPDATE admins
@@ -448,6 +510,228 @@ function normalizeStaffRole(role) {
   return 'Staff';
 }
 
+const ALL_HOSPITAL_PERMISSIONS = [
+  'manage_hospital',
+  'manage_staff',
+  'manage_pin',
+  'manage_doctors',
+  'manage_departments',
+  'manage_appointments',
+  'manage_queue',
+  'manage_emergency',
+  'manage_patients',
+  'manage_billing',
+  'manage_records',
+  'view_audit_logs',
+  'manage_backups'
+];
+
+const ROLE_DEFAULT_PERMISSIONS = {
+  Founder: [...ALL_HOSPITAL_PERMISSIONS],
+  Doctor: ['manage_appointments', 'manage_queue', 'manage_patients', 'manage_records', 'view_audit_logs'],
+  Staff: ['manage_appointments', 'manage_queue', 'manage_emergency', 'manage_patients', 'manage_billing', 'manage_departments'],
+  Administrator: [...ALL_HOSPITAL_PERMISSIONS]
+};
+
+function resolveAdminPermissions(admin) {
+  if (!admin) return [];
+  if (Boolean(admin.is_founder ?? admin.isFounder)) {
+    return [...ALL_HOSPITAL_PERMISSIONS];
+  }
+  const rawJson = admin.permissions_json ?? admin.permissionsJson;
+  if (typeof rawJson === 'string' && rawJson.trim()) {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((p) => ALL_HOSPITAL_PERMISSIONS.includes(p));
+      }
+    } catch {}
+  }
+  const roleKey = admin.role === 'Doctor' ? 'Doctor' : admin.role === 'Staff' ? 'Staff' : 'Administrator';
+  return [...(ROLE_DEFAULT_PERMISSIONS[roleKey] || ROLE_DEFAULT_PERMISSIONS.Staff)];
+}
+
+function hasAdminPermission(admin, perm) {
+  if (!admin) return false;
+  if (Boolean(admin.is_founder ?? admin.isFounder)) return true;
+  return resolveAdminPermissions(admin).includes(perm);
+}
+
+function requirePermission(perm, label) {
+  return (req, res, next) => {
+    if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to continue.' });
+    if (!hasAdminPermission(req.admin, perm)) {
+      return res.status(403).json({
+        message: `Access denied: your role (${req.admin.role || 'Staff'}) does not have ${label || perm} permission.`
+      });
+    }
+    next();
+  };
+}
+
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function generateBase32Secret(byteLen = 20) {
+  const buf = randomBytes(byteLen);
+  let bits = 0;
+  let value = 0;
+  let output = '';
+  for (const byte of buf) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  return output;
+}
+
+function base32ToBuffer(base32Str) {
+  const clean = String(base32Str || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = 0;
+  let value = 0;
+  const out = [];
+  for (const ch of clean) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+function generateTotpCode(secret, stepOffset = 0) {
+  const key = base32ToBuffer(secret);
+  const counter = Math.floor(Date.now() / 1000 / 30) + stepOffset;
+  const msg = Buffer.alloc(8);
+  msg.writeUInt32BE(Math.floor(counter / 0x100000000), 0);
+  msg.writeUInt32BE(counter >>> 0, 4);
+  const hmac = createHmac('sha1', key).update(msg).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const code = ((hmac[offset] & 0x7f) << 24) | ((hmac[offset + 1] & 0xff) << 16) | ((hmac[offset + 2] & 0xff) << 8) | (hmac[offset + 3] & 0xff);
+  return String(code % 1000000).padStart(6, '0');
+}
+
+function verifyTotpCode(secret, candidate) {
+  if (!secret || typeof candidate !== 'string' || !/^\d{6}$/.test(candidate.trim())) return false;
+  const clean = candidate.trim();
+  for (const offset of [-1, 0, 1]) {
+    const expected = generateTotpCode(secret, offset);
+    if (timingSafeEqual(Buffer.from(expected), Buffer.from(clean))) return true;
+  }
+  return false;
+}
+
+function getBackupCipherKey() {
+  const master = process.env.BACKUP_ENCRYPTION_KEY || process.env.SESSION_SECRET || process.env.DB_PASSWORD || 'arogyadesk-national-health-aes256-key';
+  return scryptSync(String(master), 'arogyadesk-salt-v1', 32);
+}
+
+function encryptBackupJson(payloadObj) {
+  const key = getBackupCipherKey();
+  const iv = randomBytes(12);
+  const plaintext = JSON.stringify(payloadObj);
+  const checksumSha256 = createHash('sha256').update(plaintext, 'utf8').digest('hex');
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return {
+    ivHex: iv.toString('hex'),
+    authTagHex: authTag.toString('hex'),
+    checksumSha256,
+    encryptedPayload: encrypted.toString('base64')
+  };
+}
+
+function decryptBackupJson(record) {
+  const key = getBackupCipherKey();
+  const iv = Buffer.from(record.iv_hex, 'hex');
+  const authTag = Buffer.from(record.auth_tag_hex, 'hex');
+  const ciphertext = Buffer.from(record.encrypted_payload, 'base64');
+  const decipher = createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(authTag);
+  const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  const actualHash = createHash('sha256').update(decrypted, 'utf8').digest('hex');
+  if (actualHash !== record.checksum_sha256) {
+    throw new Error('Encrypted backup checksum verification failed.');
+  }
+  return JSON.parse(decrypted);
+}
+
+async function logMedicalRecordAudit({ hospitalId, recordCode = null, actorType = 'admin', actorId = null, actorName = 'System', actorRole = 'System', action, details = '', req = null }) {
+  try {
+    if (!hospitalId || !action) return;
+    const auditCode = `AUD-${Date.now().toString(36).toUpperCase().slice(-5)}-${randomBytes(2).toString('hex').toUpperCase()}`;
+    const ipAddress = req ? String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim().slice(0, 64) : 'system';
+    await db.execute(
+      `INSERT INTO medical_record_audit_logs
+       (audit_code, hospital_id, record_code, actor_type, actor_id, actor_name, actor_role, action, details, ip_address)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [auditCode, hospitalId, recordCode, actorType, actorId, String(actorName || 'System').slice(0, 120), String(actorRole || 'Staff').slice(0, 60), String(action).slice(0, 60), details ? String(details).slice(0, 500) : null, ipAddress || null]
+    );
+  } catch (err) {
+    console.error('Audit log write skipped:', err.message);
+  }
+}
+
+async function createEncryptedHospitalBackup(hospitalId, { backupType = 'manual', adminId = null } = {}) {
+  await ensureAuthTables();
+  await ensureDashboardTables();
+  await ensurePatientsTable();
+  await ensureAppointmentsTable();
+  await ensureMedicalRecordsTables();
+  const [departmentsRows] = await db.execute('SELECT name, description, icon, doctor_count, patient_count FROM departments WHERE hospital_id = ?', [hospitalId]);
+  const [doctorsRows] = await db.execute('SELECT name, department_id, initials, color, patient_count, status, experience, service_type, consultation_fee, employment_status FROM doctors WHERE hospital_id = ?', [hospitalId]);
+  const [patientsRows] = await db.execute('SELECT name, age, gender, phone, condition_details, patient_message, doctor_instructions FROM patients WHERE hospital_id = ?', [hospitalId]);
+  const [appointmentsRows] = await db.execute('SELECT appointment_code, token_number, patient_name, patient_phone, doctor_name, department, appointment_type, consultation_fee, payment_status, payment_method, status, queue_status, appointment_date, appointment_time FROM appointments WHERE hospital_id = ?', [hospitalId]);
+  const [invoicesRows] = await db.execute('SELECT invoice_number, patient_name, service, amount, status FROM invoices WHERE hospital_id = ?', [hospitalId]);
+  const [recordsRows] = await db.execute('SELECT record_code, patient_name, patient_phone, doctor_name, record_type, title, diagnosis, medications, lab_results, notes FROM medical_records WHERE hospital_id = ?', [hospitalId]);
+
+  const snapshot = {
+    version: 1,
+    hospitalId,
+    exportedAt: new Date().toISOString(),
+    data: {
+      departments: departmentsRows,
+      doctors: doctorsRows,
+      patients: patientsRows,
+      appointments: appointmentsRows,
+      invoices: invoicesRows,
+      medicalRecords: recordsRows
+    }
+  };
+  const summary = {
+    departments: departmentsRows.length,
+    doctors: doctorsRows.length,
+    patients: patientsRows.length,
+    appointments: appointmentsRows.length,
+    invoices: invoicesRows.length,
+    medicalRecords: recordsRows.length
+  };
+  const enc = encryptBackupJson(snapshot);
+  const backupCode = `BKP-${Date.now().toString(36).toUpperCase().slice(-5)}-${randomBytes(2).toString('hex').toUpperCase()}`;
+  await db.execute(
+    `INSERT INTO encrypted_backups
+     (backup_code, hospital_id, backup_type, encryption_alg, iv_hex, auth_tag_hex, checksum_sha256, encrypted_payload, summary_json, created_by_admin_id)
+     VALUES (?, ?, ?, 'aes-256-gcm', ?, ?, ?, ?, ?, ?)`,
+    [backupCode, hospitalId, backupType, enc.ivHex, enc.authTagHex, enc.checksumSha256, enc.encryptedPayload, JSON.stringify(summary), adminId]
+  );
+  return {
+    backupCode,
+    hospitalId,
+    backupType,
+    encryptionAlg: 'aes-256-gcm',
+    checksumSha256: enc.checksumSha256,
+    summary,
+    createdAt: new Date().toISOString()
+  };
+}
+
 function publicAdmin(admin) {
   return {
     id: admin.id,
@@ -457,6 +741,9 @@ function publicAdmin(admin) {
     role: admin.role,
     isFounder: Boolean(admin.is_founder ?? admin.isFounder),
     isCentralAdmin: Boolean(admin.is_central_admin ?? admin.isCentralAdmin),
+    permissions: resolveAdminPermissions(admin),
+    mfaEnabled: Boolean(admin.mfa_enabled ?? admin.mfaEnabled),
+    hospitalMfaRequired: Boolean(admin.mfa_required ?? admin.hospitalMfaRequired),
     status: admin.status || 'active',
     pinConfigured: admin.pinConfigured !== undefined ? Boolean(admin.pinConfigured) : Boolean(admin.staff_pin_hash),
     hospitalId: admin.hospital_id || admin.hospitalId || null,
@@ -468,8 +755,9 @@ async function getAdminForToken(token) {
   if (!token) return null;
   const [rows] = await db.execute(`
     SELECT admins.id, admins.name, admins.email, admins.mobile_phone, admins.role,
-           admins.is_founder, admins.is_central_admin, admins.status, admins.hospital_id,
-           hospitals.name AS hospital_name, hospitals.staff_pin_hash
+           admins.is_founder, admins.is_central_admin, admins.permissions_json,
+           admins.mfa_enabled, admins.status, admins.hospital_id,
+           hospitals.name AS hospital_name, hospitals.staff_pin_hash, hospitals.mfa_required
     FROM admin_sessions
     INNER JOIN admins ON admins.id = admin_sessions.admin_id
     LEFT JOIN hospitals ON hospitals.id = admins.hospital_id
@@ -1008,8 +1296,10 @@ app.post('/api/auth/login', async (req, res) => {
     let rows = [];
     const loginSelect = `
       SELECT admins.id, admins.name, admins.email, admins.mobile_phone, admins.role,
-             admins.is_founder, admins.is_central_admin, admins.status, admins.password_hash,
-             admins.hospital_id, hospitals.name AS hospital_name, hospitals.staff_pin_hash
+             admins.is_founder, admins.is_central_admin, admins.permissions_json,
+             admins.mfa_enabled, admins.mfa_secret, admins.failed_login_attempts, admins.locked_until,
+             admins.status, admins.password_hash,
+             admins.hospital_id, hospitals.name AS hospital_name, hospitals.staff_pin_hash, hospitals.mfa_required
       FROM admins
       LEFT JOIN hospitals ON hospitals.id = admins.hospital_id
     `;
@@ -1034,19 +1324,63 @@ app.post('/api/auth/login', async (req, res) => {
     }
 
     const admin = rows[0];
+    if (admin?.locked_until && new Date(admin.locked_until).getTime() > Date.now()) {
+      const minsLeft = Math.max(1, Math.ceil((new Date(admin.locked_until).getTime() - Date.now()) / 60000));
+      return res.status(429).json({ message: `Account temporarily locked after failed login attempts. Try again in ${minsLeft} minute(s).` });
+    }
     const passwordMatches = admin && password.length <= 200 ? await verifyPassword(password, admin.password_hash) : false;
-    if (!passwordMatches) return res.status(401).json({ message: 'Email, mobile number ya password galat hai.' });
+    if (!passwordMatches) {
+      if (admin?.id) {
+        const nextFails = Number(admin.failed_login_attempts || 0) + 1;
+        if (nextFails >= 5) {
+          await db.execute('UPDATE admins SET failed_login_attempts = ?, locked_until = DATE_ADD(NOW(), INTERVAL 15 MINUTE) WHERE id = ?', [nextFails, admin.id]);
+        } else {
+          await db.execute('UPDATE admins SET failed_login_attempts = ? WHERE id = ?', [nextFails, admin.id]);
+        }
+      }
+      return res.status(401).json({ message: 'Email, mobile number ya password galat hai.' });
+    }
 
     const pinCheck = await verifyHospitalPinForLogin(admin, staffPin);
     if (!pinCheck.ok) {
       return res.status(pinCheck.status).json({ message: pinCheck.message });
     }
 
+    if (Number(admin.failed_login_attempts || 0) > 0 || admin.locked_until) {
+      await db.execute('UPDATE admins SET failed_login_attempts = 0, locked_until = NULL WHERE id = ?', [admin.id]);
+    }
+
     const connection = await db.getConnection();
     try {
+      const totpMfaActive = Boolean(admin.mfa_enabled && admin.mfa_secret);
+      const hospitalMfaActive = Boolean(admin.mfa_required);
+      if (totpMfaActive) {
+        const challengeToken = randomBytes(32).toString('hex');
+        const challengeHash = hashSessionToken(challengeToken);
+        await connection.execute('DELETE FROM admin_login_challenges WHERE expires_at <= NOW() OR admin_id = ?', [admin.id]);
+        await connection.execute(
+          `INSERT INTO admin_login_challenges (admin_id, challenge_hash, otp_hash, demo_mode, expires_at)
+           VALUES (?, ?, '', 2, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`,
+          [admin.id, challengeHash]
+        );
+        return res.json({ otpRequired: true, mfaMethod: 'totp', challengeToken, phoneMasked: maskPhone(admin.mobile_phone) });
+      }
+      if (hospitalMfaActive || req.body?.requireMfa === true) {
+        const demoCode = createDemoOtp();
+        const otpHash = createHash('sha256').update(demoCode).digest('hex');
+        const challengeToken = randomBytes(32).toString('hex');
+        const challengeHash = hashSessionToken(challengeToken);
+        await connection.execute('DELETE FROM admin_login_challenges WHERE expires_at <= NOW() OR admin_id = ?', [admin.id]);
+        await connection.execute(
+          `INSERT INTO admin_login_challenges (admin_id, challenge_hash, otp_hash, demo_mode, expires_at)
+           VALUES (?, ?, ?, 1, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`,
+          [admin.id, challengeHash, otpHash]
+        );
+        return res.json({ otpRequired: true, mfaMethod: 'otp', challengeToken, demoCode: isDemoOtpEnabled() || !isTwilioConfigured() ? demoCode : undefined, phoneMasked: maskPhone(admin.mobile_phone) });
+      }
       if (isTwilioConfigured() && !isDemoOtpEnabled()) {
         const challenge = await createOtpChallenge(connection, admin.id, admin.mobile_phone);
-        return res.json({ otpRequired: true, ...challenge, phoneMasked: maskPhone(admin.mobile_phone) });
+        return res.json({ otpRequired: true, mfaMethod: 'sms', ...challenge, phoneMasked: maskPhone(admin.mobile_phone) });
       }
 
       const sessionToken = await createAdminSession(connection, admin.id);
@@ -1136,9 +1470,10 @@ app.post('/api/auth/verify-otp', async (req, res) => {
     const challengeHash = hashSessionToken(challengeToken);
     const [rows] = await connection.execute(`
       SELECT challenges.admin_id, challenges.attempts, challenges.demo_mode, challenges.otp_hash,
-      admins.id, admins.name, admins.email, admins.is_founder, admins.status,
+      admins.id, admins.name, admins.email, admins.is_founder, admins.is_central_admin,
+      admins.permissions_json, admins.mfa_enabled, admins.mfa_secret, admins.status,
       admins.mobile_phone, admins.role, admins.hospital_id,
-      hospitals.name AS hospital_name, hospitals.staff_pin_hash
+      hospitals.name AS hospital_name, hospitals.staff_pin_hash, hospitals.mfa_required
       FROM admin_login_challenges AS challenges
       INNER JOIN admins ON admins.id = challenges.admin_id
       LEFT JOIN hospitals ON hospitals.id = admins.hospital_id
@@ -1157,8 +1492,9 @@ app.post('/api/auth/verify-otp', async (req, res) => {
     }
     await connection.execute('UPDATE admin_login_challenges SET attempts = attempts + 1 WHERE challenge_hash = ?', [challengeHash]);
     let approved = false;
-    if (Number(challenge.demo_mode)) {
-      if (!isDemoOtpEnabled()) return res.status(503).json({ message: 'This demo OTP challenge is no longer available. Sign in again.' });
+    if (Number(challenge.demo_mode) === 2) {
+      approved = verifyTotpCode(challenge.mfa_secret, code);
+    } else if (Number(challenge.demo_mode) === 1) {
       const submittedHash = createHash('sha256').update(code).digest();
       const expectedHash = /^[a-f0-9]{64}$/i.test(challenge.otp_hash || '')
         ? Buffer.from(challenge.otp_hash, 'hex')
@@ -1580,6 +1916,9 @@ app.get('/api/public/patient/records', async (req, res) => {
       WHERE medical_records.patient_account_id = ? OR medical_records.patient_phone = ?
       ORDER BY medical_records.id DESC
     `, [patient.id, patient.mobile_phone]);
+    for (const hid of [...new Set(rows.map((r) => r.hospitalId).filter(Boolean))]) {
+      await logMedicalRecordAudit({ hospitalId: hid, actorType: 'patient', actorId: patient.id, actorName: patient.name, actorRole: 'Patient', action: 'PATIENT_VIEW_RECORDS', details: `Viewed ${rows.filter((r) => r.hospitalId === hid).length} personal health record(s)`, req });
+    }
     res.json(rows);
   } catch (error) {
     console.error('Patient records fetch error:', error.message);
@@ -1597,7 +1936,7 @@ app.post('/api/public/patient/records/:code/share', async (req, res) => {
     const patient = await getPatientForToken(getPatientSessionToken(req));
     if (!patient) return res.status(401).json({ message: 'Please sign in as a patient.' });
     const [records] = await db.execute(
-      'SELECT id FROM medical_records WHERE record_code = ? AND (patient_account_id = ? OR patient_phone = ?) LIMIT 1',
+      'SELECT id, hospital_id FROM medical_records WHERE record_code = ? AND (patient_account_id = ? OR patient_phone = ?) LIMIT 1',
       [code, patient.id, patient.mobile_phone]
     );
     if (!records.length) return res.status(404).json({ message: 'Medical record not found for your account.' });
@@ -1606,10 +1945,11 @@ app.post('/api/public/patient/records/:code/share', async (req, res) => {
       'INSERT INTO record_share_consents (share_code, patient_account_id, record_id, target_hospital_name, active, expires_at) VALUES (?, ?, ?, ?, 1, DATE_ADD(NOW(), INTERVAL 7 DAY))',
       [shareCode, patient.id, records[0].id, targetHospitalName || null]
     );
+    await logMedicalRecordAudit({ hospitalId: records[0].hospital_id, recordCode: code, actorType: 'patient', actorId: patient.id, actorName: patient.name, actorRole: 'Patient', action: 'SHARE_CONSENT_CREATED', details: `Generated consent code ${shareCode}${targetHospitalName ? ` for ${targetHospitalName}` : ''}`, req });
     res.status(201).json({
       recordCode: code,
       shareCode,
-      message: `Consent share code ${shareCode} generated. Only a doctor with this code can view this record.`
+      message: `Consent share code ${shareCode} generated. Only an authorized doctor with your consent can view this record.`
     });
   } catch (error) {
     console.error('Record share consent error:', error.message);
@@ -1625,11 +1965,21 @@ app.patch('/api/public/patient/shares/:shareCode/revoke', async (req, res) => {
     await ensureMedicalRecordsTables();
     const patient = await getPatientForToken(getPatientSessionToken(req));
     if (!patient) return res.status(401).json({ message: 'Please sign in as a patient.' });
+    const [shareMeta] = await db.execute(
+      `SELECT rsc.id, mr.record_code, mr.hospital_id
+       FROM record_share_consents AS rsc
+       INNER JOIN medical_records AS mr ON mr.id = rsc.record_id
+       WHERE rsc.share_code = ? AND rsc.patient_account_id = ? LIMIT 1`,
+      [shareCode, patient.id]
+    );
     const [result] = await db.execute(
       'UPDATE record_share_consents SET active = 0 WHERE share_code = ? AND patient_account_id = ?',
       [shareCode, patient.id]
     );
     if (!result.affectedRows) return res.status(404).json({ message: 'Share consent not found.' });
+    if (shareMeta.length) {
+      await logMedicalRecordAudit({ hospitalId: shareMeta[0].hospital_id, recordCode: shareMeta[0].record_code, actorType: 'patient', actorId: patient.id, actorName: patient.name, actorRole: 'Patient', action: 'SHARE_CONSENT_REVOKED', details: `Revoked share code ${shareCode}`, req });
+    }
     res.json({ shareCode, revoked: true, message: 'Sharing consent revoked immediately.' });
   } catch (error) {
     console.error('Revoke share error:', error.message);
@@ -2465,17 +2815,235 @@ app.get('/api/admins', async (req, res) => {
   try {
     if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to continue.' });
     const [admins] = await db.execute(
-      `SELECT id, name, email, mobile_phone AS phone, role, is_founder AS isFounder, status,
+      `SELECT id, name, email, mobile_phone AS phone, role, is_founder AS isFounder,
+              permissions_json, mfa_enabled AS mfaEnabled, status,
               revoked_at AS revokedAt, created_at AS createdAt
        FROM admins
        WHERE hospital_id = ?
        ORDER BY is_founder DESC, created_at ASC, id ASC`,
       [req.admin.hospital_id || 1]
     );
-    res.json(admins.map((a) => ({ ...a, isFounder: Boolean(a.isFounder) })));
+    res.json(admins.map((a) => ({
+      id: a.id,
+      name: a.name,
+      email: a.email,
+      phone: a.phone,
+      role: a.role,
+      isFounder: Boolean(a.isFounder),
+      mfaEnabled: Boolean(a.mfaEnabled),
+      permissions: resolveAdminPermissions(a),
+      status: a.status,
+      revokedAt: a.revokedAt,
+      createdAt: a.createdAt
+    })));
   } catch (error) {
     console.error('Admin list error:', error.message);
     res.status(500).json({ message: 'Could not load staff accounts.' });
+  }
+});
+
+app.patch('/api/admins/:id/permissions', async (req, res) => {
+  if (!requireFounder(req, res)) return;
+  const targetId = Number(req.params.id);
+  const perms = Array.isArray(req.body?.permissions)
+    ? req.body.permissions.filter((p) => ALL_HOSPITAL_PERMISSIONS.includes(p))
+    : null;
+  if (!Number.isInteger(targetId) || targetId < 1 || !perms) {
+    return res.status(400).json({ message: 'Valid staff ID and permissions array required.' });
+  }
+  try {
+    const [rows] = await db.execute('SELECT id, is_founder, role FROM admins WHERE id = ? AND hospital_id = ? LIMIT 1', [targetId, req.admin.hospital_id]);
+    if (!rows.length) return res.status(404).json({ message: 'Staff account not found in your hospital.' });
+    if (rows[0].is_founder) return res.status(400).json({ message: 'Main Founder always keeps full hospital permissions.' });
+    await db.execute('UPDATE admins SET permissions_json = ? WHERE id = ? AND hospital_id = ?', [JSON.stringify(perms), targetId, req.admin.hospital_id]);
+    res.json({ id: targetId, permissions: perms, message: `Updated access permissions for ${rows[0].role}.` });
+  } catch (error) {
+    console.error('Update permissions error:', error.message);
+    res.status(500).json({ message: 'Could not update staff permissions.' });
+  }
+});
+
+app.post('/api/auth/mfa/setup', async (req, res) => {
+  if (!req.admin?.id) return res.status(401).json({ message: 'Please log in.' });
+  try {
+    const secret = generateBase32Secret(20);
+    await db.execute('UPDATE admins SET mfa_secret = ? WHERE id = ?', [secret, req.admin.id]);
+    const label = encodeURIComponent(`ArogyaDesk:${req.admin.email}`);
+    const issuer = encodeURIComponent('ArogyaDesk');
+    const otpauthUri = `otpauth://totp/${label}?secret=${secret}&issuer=${issuer}`;
+    res.json({ secret, otpauthUri, currentCodeHint: generateTotpCode(secret, 0), message: 'Scan or enter the secret in your Authenticator App, then verify with a 6-digit code.' });
+  } catch (error) {
+    console.error('MFA setup error:', error.message);
+    res.status(500).json({ message: 'Could not initialize MFA setup.' });
+  }
+});
+
+app.post('/api/auth/mfa/enable', async (req, res) => {
+  if (!req.admin?.id) return res.status(401).json({ message: 'Please log in.' });
+  const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  try {
+    const [rows] = await db.execute('SELECT mfa_secret FROM admins WHERE id = ? LIMIT 1', [req.admin.id]);
+    const secret = rows[0]?.mfa_secret;
+    if (!secret) return res.status(400).json({ message: 'Run MFA setup first.' });
+    if (!verifyTotpCode(secret, code)) return res.status(401).json({ message: 'Invalid 6-digit authenticator code.' });
+    await db.execute('UPDATE admins SET mfa_enabled = 1 WHERE id = ?', [req.admin.id]);
+    res.json({ mfaEnabled: true, message: 'Multi-Factor Authentication (MFA) enabled on your account.' });
+  } catch (error) {
+    console.error('MFA enable error:', error.message);
+    res.status(500).json({ message: 'Could not enable MFA.' });
+  }
+});
+
+app.post('/api/auth/mfa/disable', async (req, res) => {
+  if (!req.admin?.id) return res.status(401).json({ message: 'Please log in.' });
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  try {
+    const [rows] = await db.execute('SELECT password_hash FROM admins WHERE id = ? LIMIT 1', [req.admin.id]);
+    const ok = rows[0] && await verifyPassword(password, rows[0].password_hash);
+    if (!ok) return res.status(401).json({ message: 'Current password is incorrect.' });
+    await db.execute('UPDATE admins SET mfa_enabled = 0, mfa_secret = NULL WHERE id = ?', [req.admin.id]);
+    res.json({ mfaEnabled: false, message: 'MFA disabled for your account.' });
+  } catch (error) {
+    console.error('MFA disable error:', error.message);
+    res.status(500).json({ message: 'Could not disable MFA.' });
+  }
+});
+
+app.patch('/api/hospitals/current/mfa', async (req, res) => {
+  if (!requireFounder(req, res)) return;
+  const mfaRequired = req.body?.mfaRequired ? 1 : 0;
+  try {
+    await db.execute('UPDATE hospitals SET mfa_required = ? WHERE id = ?', [mfaRequired, req.admin.hospital_id]);
+    res.json({ mfaRequired: Boolean(mfaRequired), message: mfaRequired ? 'Mandatory MFA is now enforced for all hospital staff.' : 'Hospital-wide MFA policy turned off.' });
+  } catch (error) {
+    console.error('Hospital MFA toggle error:', error.message);
+    res.status(500).json({ message: 'Could not update hospital MFA setting.' });
+  }
+});
+
+app.get('/api/security/audit-logs', requirePermission('view_audit_logs', 'Audit Log access'), async (req, res) => {
+  try {
+    await ensureAuthTables();
+    const [rows] = await db.execute(
+      `SELECT audit_code AS id, record_code AS recordCode, actor_type AS actorType,
+              actor_name AS actorName, actor_role AS actorRole, action, details,
+              ip_address AS ipAddress, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS createdAt
+       FROM medical_record_audit_logs
+       WHERE hospital_id = ?
+       ORDER BY id DESC
+       LIMIT 200`,
+      [req.admin.hospital_id || 1]
+    );
+    res.json(rows);
+  } catch (error) {
+    console.error('Audit logs fetch error:', error.message);
+    res.status(500).json({ message: 'Could not load medical record audit logs.' });
+  }
+});
+
+app.get('/api/security/backups', requirePermission('manage_backups', 'Encrypted Backup & Recovery'), async (req, res) => {
+  try {
+    await ensureAuthTables();
+    const [rows] = await db.execute(
+      `SELECT backup_code AS id, backup_type AS backupType, encryption_alg AS encryptionAlg,
+              checksum_sha256 AS checksumSha256, summary_json AS summaryJson,
+              DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS createdAt
+       FROM encrypted_backups
+       WHERE hospital_id = ?
+       ORDER BY id DESC
+       LIMIT 50`,
+      [req.admin.hospital_id || 1]
+    );
+    res.json(rows.map((r) => {
+      let summary = {};
+      try { summary = JSON.parse(r.summaryJson || '{}'); } catch {}
+      return { id: r.id, backupType: r.backupType, encryptionAlg: r.encryptionAlg, checksumSha256: r.checksumSha256, summary, createdAt: r.createdAt };
+    }));
+  } catch (error) {
+    console.error('Backups list error:', error.message);
+    res.status(500).json({ message: 'Could not load encrypted backups.' });
+  }
+});
+
+app.post('/api/security/backups', requirePermission('manage_backups', 'Encrypted Backup & Recovery'), async (req, res) => {
+  try {
+    const backup = await createEncryptedHospitalBackup(req.admin.hospital_id || 1, { backupType: 'manual', adminId: req.admin.id });
+    await logMedicalRecordAudit({ hospitalId: req.admin.hospital_id || 1, actorType: 'admin', actorId: req.admin.id, actorName: req.admin.name, actorRole: req.admin.role, action: 'ENCRYPTED_BACKUP_CREATED', details: `Snapshot ${backup.backupCode} (${backup.encryptionAlg})`, req });
+    res.status(201).json({ id: backup.backupCode, ...backup, message: `Encrypted AES-256-GCM snapshot ${backup.backupCode} created.` });
+  } catch (error) {
+    console.error('Backup creation error:', error.message);
+    res.status(500).json({ message: 'Could not create encrypted backup.' });
+  }
+});
+
+app.get('/api/security/backups/:backupCode/download', requirePermission('manage_backups', 'Encrypted Backup & Recovery'), async (req, res) => {
+  const code = String(req.params.backupCode || '').trim();
+  try {
+    await ensureAuthTables();
+    const [rows] = await db.execute(
+      'SELECT backup_code, encryption_alg, iv_hex, auth_tag_hex, checksum_sha256, encrypted_payload, summary_json, created_at FROM encrypted_backups WHERE backup_code = ? AND hospital_id = ? LIMIT 1',
+      [code, req.admin.hospital_id || 1]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Backup snapshot not found in your hospital.' });
+    res.setHeader('Content-Disposition', `attachment; filename="${code}.enc.json"`);
+    res.json(rows[0]);
+  } catch (error) {
+    console.error('Backup download error:', error.message);
+    res.status(500).json({ message: 'Could not download encrypted backup.' });
+  }
+});
+
+app.post('/api/security/backups/:backupCode/restore', requirePermission('manage_backups', 'Encrypted Backup & Recovery'), async (req, res) => {
+  const code = String(req.params.backupCode || '').trim();
+  let connection;
+  try {
+    await ensureAuthTables();
+    await ensureDashboardTables();
+    await ensurePatientsTable();
+    await ensureMedicalRecordsTables();
+    const hospitalId = req.admin.hospital_id || 1;
+    const [rows] = await db.execute(
+      'SELECT * FROM encrypted_backups WHERE backup_code = ? AND hospital_id = ? LIMIT 1',
+      [code, hospitalId]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Encrypted backup not found in your hospital.' });
+    const snapshot = decryptBackupJson(rows[0]);
+    if (Number(snapshot.hospitalId) !== Number(hospitalId)) {
+      return res.status(403).json({ message: 'Hospital mismatch: cannot restore another hospital backup.' });
+    }
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    let restoredRecords = 0;
+    let restoredPatients = 0;
+    for (const p of snapshot.data?.patients || []) {
+      const [exists] = await connection.execute("SELECT id FROM patients WHERE hospital_id = ? AND name = ? AND COALESCE(phone, '') = ? LIMIT 1", [hospitalId, p.name, p.phone || '']);
+      if (!exists.length) {
+        await connection.execute(
+          'INSERT INTO patients (admin_id, hospital_id, name, age, gender, phone, condition_details, patient_message, doctor_instructions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [req.admin.id, hospitalId, p.name, p.age ?? null, p.gender || 'other', p.phone || null, p.condition_details || null, p.patient_message || null, p.doctor_instructions || null]
+        );
+        restoredPatients += 1;
+      }
+    }
+    for (const r of snapshot.data?.medicalRecords || []) {
+      const [exists] = await connection.execute('SELECT id FROM medical_records WHERE record_code = ? AND hospital_id = ? LIMIT 1', [r.record_code, hospitalId]);
+      if (!exists.length) {
+        await connection.execute(
+          'INSERT INTO medical_records (record_code, hospital_id, patient_name, patient_phone, doctor_name, record_type, title, diagnosis, medications, lab_results, notes, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [r.record_code, hospitalId, r.patient_name, r.patient_phone || null, r.doctor_name || null, r.record_type || 'Prescription', r.title, r.diagnosis || null, r.medications || null, r.lab_results || null, r.notes || null, req.admin.id]
+        );
+        restoredRecords += 1;
+      }
+    }
+    await connection.commit();
+    await logMedicalRecordAudit({ hospitalId, actorType: 'admin', actorId: req.admin.id, actorName: req.admin.name, actorRole: req.admin.role, action: 'ENCRYPTED_BACKUP_RESTORED', details: `Restored from ${code}: +${restoredPatients} patients, +${restoredRecords} records`, req });
+    res.json({ restoredPatients, restoredRecords, backupCode: code, message: `Decrypted & verified ${code}. Restored ${restoredPatients} missing patient(s) and ${restoredRecords} health record(s).` });
+  } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
+    console.error('Backup restore error:', error.message);
+    res.status(500).json({ message: error.message || 'Could not restore encrypted backup.' });
+  } finally {
+    if (connection) connection.release();
   }
 });
 
@@ -3461,7 +4029,7 @@ app.post('/api/hospitals/:id/founder', async (req, res) => {
 });
 
 // Live Bed, ICU & Ambulance updates by current hospital staff/Founder
-app.patch('/api/hospitals/current/beds', async (req, res) => {
+app.patch('/api/hospitals/current/beds', requirePermission('manage_emergency', 'Emergency Bed & ICU Updates'), async (req, res) => {
   const hospitalId = req.admin?.hospital_id;
   if (!hospitalId) return res.status(401).json({ message: 'Please log in.' });
   const totalBeds = Number(req.body?.totalBeds);
@@ -3504,9 +4072,12 @@ app.get('/api/central/network', async (req, res) => {
         (SELECT COUNT(*) FROM hospitals WHERE active = 1 AND hospital_type = 'private') AS privateHospitals,
         (SELECT COUNT(*) FROM hospitals WHERE active = 1 AND verification_status = 'Verified') AS verifiedHospitals,
         (SELECT COUNT(*) FROM hospitals WHERE active = 1 AND verification_status = 'Pending') AS pendingHospitals,
+        (SELECT COUNT(DISTINCT state) FROM hospitals WHERE active = 1 AND state IS NOT NULL AND state <> '') AS statesCovered,
         (SELECT COALESCE(SUM(available_beds), 0) FROM hospitals WHERE active = 1) AS totalAvailableBeds,
-        (SELECT COALESCE(SUM(available_icu_beds), 0) FROM hospitals WHERE active = 1) AS totalAvailableIcuBeds,
-        (SELECT COUNT(*) FROM doctors WHERE employment_status = 'active') AS activeDoctors
+        (SELECT COALESCE(SUM(icu_beds), 0) FROM hospitals WHERE active = 1) AS totalIcuBeds,
+        (SELECT COALESCE(SUM(available_icu_beds), 0) FROM hospitals WHERE active = 1) AS availableIcuBeds,
+        (SELECT COUNT(*) FROM doctors WHERE employment_status = 'active') AS totalDoctors,
+        (SELECT COUNT(*) FROM emergency_alerts WHERE status NOT IN ('Admitted', 'Closed')) AS openEmergencyAlerts
     `);
     res.json({ summary: totals, hospitals });
   } catch (error) {
@@ -3579,7 +4150,7 @@ app.patch('/api/emergency-alerts/:code', async (req, res) => {
 });
 
 // Hospital-scoped Digital Medical Records + Patient-Consent Share Redemption
-app.get('/api/medical-records', async (req, res) => {
+app.get('/api/medical-records', requirePermission('manage_records', 'Medical Records'), async (req, res) => {
   try {
     await ensureMedicalRecordsTables();
     const hospitalId = req.admin.hospital_id || 1;
@@ -3618,6 +4189,16 @@ app.get('/api/medical-records', async (req, res) => {
       ...rest,
       isShared: Boolean(rest.isShared)
     }));
+    await logMedicalRecordAudit({
+      hospitalId,
+      actorType: 'admin',
+      actorId: req.admin.id,
+      actorName: req.admin.name,
+      actorRole: req.admin.role,
+      action: 'STAFF_VIEW_RECORDS',
+      details: `Viewed ${combined.length} medical record(s) in clinical vault`,
+      req
+    });
     res.json(combined);
   } catch (error) {
     console.error('Medical records fetch error:', error.message);
@@ -3625,7 +4206,7 @@ app.get('/api/medical-records', async (req, res) => {
   }
 });
 
-app.post('/api/medical-records', async (req, res) => {
+app.post('/api/medical-records', requirePermission('manage_records', 'Create Digital Health Records'), async (req, res) => {
   const body = req.body || {};
   const patientId = body.patientId ? Number(body.patientId) : null;
   const patientName = typeof body.patientName === 'string' ? body.patientName.trim().slice(0, 120) : '';
@@ -3663,6 +4244,17 @@ app.post('/api/medical-records', async (req, res) => {
       (record_code, hospital_id, patient_id, patient_account_id, patient_name, patient_phone, doctor_name, record_type, title, diagnosis, medications, lab_results, notes, created_by_admin_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [recordCode, hospitalId, patientId, patientAccountId, resolvedName, resolvedPhone || null, doctorName, recordType, title, diagnosis || null, medications || null, labResults || null, notes || null, req.admin.id]);
+    await logMedicalRecordAudit({
+      hospitalId,
+      recordCode,
+      actorType: 'admin',
+      actorId: req.admin.id,
+      actorName: req.admin.name,
+      actorRole: req.admin.role,
+      action: 'CREATE_MEDICAL_RECORD',
+      details: `Created ${recordType} "${title}" for ${resolvedName}`,
+      req
+    });
     res.status(201).json({
       id: recordCode,
       patientId,
@@ -3683,18 +4275,19 @@ app.post('/api/medical-records', async (req, res) => {
   }
 });
 
-app.post('/api/medical-records/redeem-share', async (req, res) => {
+app.post('/api/medical-records/redeem-share', requirePermission('manage_records', 'Redeem Consented Medical Records'), async (req, res) => {
   const shareCode = typeof req.body?.shareCode === 'string' ? req.body.shareCode.trim().toUpperCase() : '';
   if (!shareCode) return res.status(400).json({ message: 'Enter a patient consent share code (e.g. SHR-XXXXXX).' });
   try {
     await ensureMedicalRecordsTables();
     const [rows] = await db.execute(`
-      SELECT mr.record_code AS id, COALESCE(h.name, 'Hospital') AS hospitalName,
+      SELECT mr.record_code AS id, mr.hospital_id AS originHospitalId,
+             COALESCE(h.name, 'Hospital') AS hospitalName,
              mr.patient_name AS patientName, mr.doctor_name AS doctorName,
              mr.record_type AS recordType, mr.title, mr.diagnosis,
              mr.medications, mr.lab_results AS labResults, mr.notes,
              DATE_FORMAT(mr.created_at, '%Y-%m-%d') AS createdAt,
-             rsc.share_code AS shareCode
+             rsc.share_code AS shareCode, rsc.target_hospital_name AS targetHospitalName
       FROM record_share_consents AS rsc
       INNER JOIN medical_records AS mr ON mr.id = rsc.record_id
       LEFT JOIN hospitals AS h ON h.id = mr.hospital_id
@@ -3704,10 +4297,18 @@ app.post('/api/medical-records/redeem-share', async (req, res) => {
     if (!rows.length) {
       return res.status(404).json({ message: 'Share code is invalid, expired, or consent was revoked by the patient.' });
     }
+    const intendedTarget = String(rows[0].targetHospitalName || '').trim().toLowerCase();
+    const redeemingName = String(req.admin.hospital_name || '').trim().toLowerCase();
+    if (intendedTarget && !redeemingName.includes(intendedTarget) && !intendedTarget.includes(redeemingName)) {
+      return res.status(403).json({ message: `Patient granted consent specifically to "${rows[0].targetHospitalName}", not your hospital.` });
+    }
+    const hospitalId = req.admin.hospital_id || 1;
     await db.execute(
       'UPDATE record_share_consents SET target_hospital_id = ? WHERE share_code = ?',
-      [req.admin.hospital_id || 1, shareCode]
+      [hospitalId, shareCode]
     );
+    await logMedicalRecordAudit({ hospitalId: rows[0].originHospitalId, recordCode: rows[0].id, actorType: 'admin', actorId: req.admin.id, actorName: req.admin.name, actorRole: req.admin.role, action: 'SHARE_CODE_REDEEMED', details: `Redeemed by ${req.admin.hospital_name || 'Hospital #' + hospitalId} (${req.admin.name})`, req });
+    await logMedicalRecordAudit({ hospitalId, recordCode: rows[0].id, actorType: 'admin', actorId: req.admin.id, actorName: req.admin.name, actorRole: req.admin.role, action: 'IMPORTED_CONSENTED_RECORD', details: `Imported shared record from ${rows[0].hospitalName} via consent ${shareCode}`, req });
     res.json({ sharedRecord: { ...rows[0], isShared: true }, message: 'Patient-consented record loaded.' });
   } catch (error) {
     console.error('Redeem share error:', error.message);
@@ -4052,7 +4653,7 @@ app.patch('/api/doctors/:id/departure', async (req, res) => {
   }
 });
 
-app.post('/api/invoices', async (req, res) => {
+app.post('/api/invoices', requirePermission('manage_billing', 'Billing & Invoices'), async (req, res) => {
 const body = req.body || {};
 const patient = typeof body.patient === 'string' ? body.patient.trim() : '';
 const service = typeof body.service === 'string' ? body.service.trim() : '';
@@ -4383,11 +4984,12 @@ const adminId = req.admin.id;
 const connection = await db.getConnection();
 let confirmationNotificationId = null;
 let reminderScheduled = false;
+let tokenNumber = null;
 const demoSmsMode = isDemoSmsEnabled();
 const notificationStatus = demoSmsMode ? 'simulated' : 'pending';
 try {
   await connection.beginTransaction();
-  const tokenNumber = await allocateNextToken(connection, req.admin.hospital_id || 1, bookingDate);
+  tokenNumber = await allocateNextToken(connection, req.admin.hospital_id || 1, bookingDate);
   const [appointmentResult] = await connection.execute(`
     INSERT INTO appointments (
       admin_id, hospital_id, appointment_code, token_number, patient_name, patient_phone, sms_consent,
@@ -4450,7 +5052,8 @@ date: bookingDate,
 time: bookingTime,
 status: 'Pending',
 appointmentType,
-tokenNumber: appointmentResult.insertId ? undefined : null,
+tokenNumber,
+tokenDisplay: formatTokenDisplay(appointmentType, tokenNumber),
 queueStatus: 'Waiting',
 consultationFee: doctorRows[0].consultation_fee,
 paymentStatus: Number(doctorRows[0].consultation_fee || 0) === 0 ? 'Waived' : 'Unpaid',
@@ -4567,6 +5170,30 @@ app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api')) return next();
   res.sendFile(path.join(__dirname, '..', 'frontend', 'index.html'));
 });
+
+async function runScheduledEncryptedBackups() {
+  try {
+    await ensureAuthTables();
+    const [hospitalsToBackup] = await db.query(`
+      SELECT h.id
+      FROM hospitals AS h
+      LEFT JOIN (
+        SELECT hospital_id, MAX(created_at) AS last_backup
+        FROM encrypted_backups
+        GROUP BY hospital_id
+      ) AS b ON b.hospital_id = h.id
+      WHERE h.active = 1 AND (b.last_backup IS NULL OR b.last_backup < DATE_SUB(NOW(), INTERVAL 24 HOUR))
+      LIMIT 10
+    `);
+    for (const row of hospitalsToBackup) {
+      await createEncryptedHospitalBackup(row.id, { backupType: 'scheduled', adminId: null });
+    }
+  } catch (err) {
+    // Non-fatal during startup if DB is offline
+  }
+}
+const scheduledBackupTimer = setInterval(runScheduledEncryptedBackups, 6 * 60 * 60 * 1000);
+scheduledBackupTimer.unref?.();
 
 // Start server
 function startServer(port) {

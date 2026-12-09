@@ -1,12 +1,12 @@
-const CACHE_NAME = 'arogyadesk-shell-v20261210-razorpay';
+const CACHE_NAME = 'arogyadesk-shell-v20261210-sec';
 const STATIC_SHELL = [
   '/',
   '/patient',
   '/staff',
   '/icon.svg',
   '/manifest.webmanifest',
-  '/style.css?v=razorpay-20261210',
-  '/script.js?v=razorpay-20261210'
+  '/style.css?v=sec-rbac-mfa-20261210',
+  '/script.js?v=sec-rbac-mfa-20261210'
 ];
 
 self.addEventListener('install', (event) => {

@@ -82,6 +82,19 @@ let medicalRecordsError = '';
 let centralNetworkData = null;
 let centralNetworkLoading = false;
 let centralNetworkError = '';
+let auditLogs = [];
+let auditLogsLoading = false;
+let auditLogsError = '';
+let encryptedBackups = [];
+let backupsLoading = false;
+let backupsError = '';
+let pendingMfaSetup = null;
+
+function hasPermission(perm) {
+  if (!adminProfile) return false;
+  if (adminProfile.isFounder) return true;
+  return Array.isArray(adminProfile.permissions) && adminProfile.permissions.includes(perm);
+}
 let publicCompareIds = [];
 let publicQueueSummary = null;
 
@@ -516,6 +529,10 @@ function emergencyView() {
 }
 
 function recordsView() {
+  if (!hasPermission('manage_records')) {
+    return `<div class="section-toolbar"><div><h2>Digital Health Records &amp; Consent Sharing</h2><p>Access restricted by Role Permissions.</p></div></div>
+      <div class="panel empty-state">Only Doctors or authorized clinical staff can open or create Medical Records. Every access is logged in the Audit Log.</div>`;
+  }
   const rows = medicalRecordsLoading
     ? '<tr><td colspan="6"><div class="empty-state">Loading digital health records...</div></td></tr>'
     : medicalRecordsError
@@ -530,7 +547,7 @@ function recordsView() {
           <td>${safe(rec.labResults || rec.notes || '—')}</td>
         </tr>`).join('')
         : '<tr><td colspan="6"><div class="empty-state">No digital health records saved yet. Create a prescription/lab report or redeem a patient consent code.</div></td></tr>';
-  return `<div class="section-toolbar"><div><h2>Digital Health Records &amp; Consent Sharing</h2><p>Hospital records stay strictly inside <strong>${safe(adminProfile?.hospitalName || 'your hospital')}</strong> unless a patient shares their consent code.</p></div><button class="button button-primary" type="button" data-action="add-medical-record"><span>+</span> New Prescription / Report</button></div>
+  return `<div class="section-toolbar"><div><h2>Digital Health Records &amp; Consent Sharing</h2><p>Hospital records stay strictly inside <strong>${safe(adminProfile?.hospitalName || 'your hospital')}</strong> unless a patient shares their consent code. All views &amp; shares are audited.</p></div><button class="button button-primary" type="button" data-action="add-medical-record"><span>+</span> New Prescription / Report</button></div>
     <section class="panel" style="padding:16px;margin-bottom:16px">
       <form id="redeemShareForm" style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px">
         <label class="form-field" style="flex:1;min-width:220px;margin:0">Redeem Patient Consent Code<input name="shareCode" required placeholder="e.g. SHR-A1B2C3D4" /></label>
@@ -538,6 +555,95 @@ function recordsView() {
       </form>
     </section>
     <section class="panel table-panel"><div class="panel-header"><div><h3>Clinical Vault</h3><p>${medicalRecords.length} accessible record(s)</p></div></div><div class="table-wrap"><table><thead><tr><th>Record</th><th>Patient</th><th>Type &amp; Title</th><th>Diagnosis &amp; Rx</th><th>Doctor / Origin</th><th>Lab Results &amp; Notes</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
+function securityView() {
+  const permBadges = (adminProfile?.permissions || []).map((p) => `<span class="facility-pill">${safe(p)}</span>`).join(' ') || '<span class="facility-pill">Standard access</span>';
+  const mfaSection = `<section class="panel" style="padding:18px;margin-bottom:16px">
+    <div class="panel-header" style="padding:0 0 12px 0">
+      <div><h3>Multi-Factor Authentication (MFA) &amp; Login Security</h3><p>Account lockouts after 5 failed attempts + RFC 6238 Authenticator App TOTP &amp; Hospital MFA Enforcement.</p></div>
+      <span class="verification-badge ${adminProfile?.mfaEnabled ? 'verification-verified' : 'verification-pending'}">${adminProfile?.mfaEnabled ? 'Personal MFA Active' : 'Personal MFA Off'}</span>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+      ${adminProfile?.mfaEnabled
+        ? '<button type="button" class="button button-quiet" data-action="disable-mfa">Disable Personal MFA</button>'
+        : '<button type="button" class="button button-primary" data-action="setup-mfa">Enable Authenticator App MFA (TOTP)</button>'}
+      ${adminProfile?.isFounder ? `<button type="button" class="button ${adminProfile?.hospitalMfaRequired ? 'button-primary' : 'button-quiet'}" data-action="toggle-hospital-mfa" data-next="${!adminProfile?.hospitalMfaRequired}">${adminProfile?.hospitalMfaRequired ? 'Hospital Mandatory MFA: ON (Click to Turn Off)' : 'Enforce MFA for All Hospital Staff'}</button>` : ''}
+    </div>
+    ${pendingMfaSetup ? `<div class="sos-result-box" style="background:#f0f9f8;border-color:#bce3dd;color:#172b4d;margin-top:14px">
+      <strong>Authenticator App Secret:</strong> <code>${safe(pendingMfaSetup.secret)}</code><br>
+      <small>Add this secret to Google Authenticator / Authy (or test right away using current 6-digit code hint: <strong>${safe(pendingMfaSetup.currentCodeHint)}</strong>).</small>
+      <form id="verifyMfaSetupForm" style="display:flex;gap:10px;align-items:flex-end;margin-top:10px;flex-wrap:wrap">
+        <label class="form-field" style="margin:0;min-width:180px">Enter 6-digit TOTP code<input name="code" required pattern="\d{6}" maxlength="6" placeholder="123456" /></label>
+        <button type="submit" class="button button-primary">Verify &amp; Activate MFA</button>
+      </form>
+    </div>` : ''}
+  </section>`;
+
+  const PERM_CHOICES = [
+    ['manage_records', 'Medical Records'],
+    ['manage_billing', 'Billing & Invoices'],
+    ['manage_emergency', 'Emergency & ICU'],
+    ['manage_queue', 'OPD Queue'],
+    ['manage_patients', 'Patients'],
+    ['manage_appointments', 'Appointments'],
+    ['view_audit_logs', 'Audit Logs'],
+    ['manage_backups', 'Encrypted Backups']
+  ];
+  const rbacSection = adminProfile?.isFounder ? `<section class="panel table-panel" style="margin-bottom:16px">
+    <div class="panel-header"><div><h3>Doctors &amp; Staff Granular Access Permissions</h3><p>Customize exact capabilities for Doctors and Hospital Staff inside ${safe(adminProfile?.hospitalName || 'your hospital')}.</p></div></div>
+    <div class="table-wrap"><table><thead><tr><th>Name &amp; Role</th><th>Access Permissions</th><th>Save</th></tr></thead><tbody>${
+      adminAccounts.filter((a) => !a.isFounder).length
+        ? adminAccounts.filter((a) => !a.isFounder).map((acc) => {
+          const perms = new Set(acc.permissions || []);
+          const checkboxes = PERM_CHOICES.map(([key, label]) => `<label style="display:inline-flex;align-items:center;gap:4px;margin-right:10px;font-size:12px"><input type="checkbox" name="perm_${acc.id}" value="${key}" ${perms.has(key) ? 'checked' : ''} /> ${safe(label)}</label>`).join('');
+          return `<tr>
+            <td><strong>${safe(acc.name)}</strong><br><span class="tag-opd" style="margin-left:0">${safe(acc.role)}</span></td>
+            <td>${checkboxes}</td>
+            <td><button type="button" class="button button-quiet btn-sm" data-action="save-admin-perms" data-id="${acc.id}">Save Permissions</button></td>
+          </tr>`;
+        }).join('')
+        : '<tr><td colspan="3"><div class="empty-state">No secondary doctors or staff accounts added yet. Add accounts in Settings.</div></td></tr>'
+    }</tbody></table></div>
+  </section>` : '';
+
+  const auditRows = !hasPermission('view_audit_logs')
+    ? '<tr><td colspan="5"><div class="empty-state">Audit Logs require view_audit_logs permission.</div></td></tr>'
+    : auditLogsLoading
+      ? '<tr><td colspan="5"><div class="empty-state">Loading audit logs...</div></td></tr>'
+      : auditLogs.length
+        ? auditLogs.slice(0, 40).map((log) => `<tr>
+          <td><small>${safe(log.createdAt)}</small><br><strong>${safe(log.id)}</strong></td>
+          <td><strong>${safe(log.actorName)}</strong><br><small>${safe(log.actorRole)} (${safe(log.actorType)})</small></td>
+          <td><span class="tag-opd" style="margin-left:0">${safe(log.action)}</span></td>
+          <td>${safe(log.recordCode || '—')}</td>
+          <td>${safe(log.details || '—')}<br><small style="color:var(--muted)">IP: ${safe(log.ipAddress || 'local')}</small></td>
+        </tr>`).join('')
+        : '<tr><td colspan="5"><div class="empty-state">No medical record accesses logged yet.</div></td></tr>';
+
+  const backupRows = !hasPermission('manage_backups')
+    ? '<tr><td colspan="5"><div class="empty-state">Encrypted Backups &amp; Recovery require Main Founder permission (manage_backups).</div></td></tr>'
+    : backupsLoading
+      ? '<tr><td colspan="5"><div class="empty-state">Loading encrypted backups...</div></td></tr>'
+      : encryptedBackups.length
+        ? encryptedBackups.map((b) => `<tr>
+          <td><strong>${safe(b.id)}</strong><br><small>${safe(b.createdAt)} · ${safe(b.backupType)}</small></td>
+          <td><span class="verification-badge verification-verified">${safe(b.encryptionAlg)}</span></td>
+          <td><small>${safe(b.summary?.patients ?? 0)} patients · ${safe(b.summary?.appointments ?? 0)} appts · ${safe(b.summary?.medicalRecords ?? 0)} records</small></td>
+          <td><code style="font-size:11px">${safe(String(b.checksumSha256 || '').slice(0, 16))}...</code></td>
+          <td>
+            <a class="text-button" href="${API_BASE_URL}/api/security/backups/${encodeURIComponent(b.id)}/download" target="_blank" rel="noopener">Download .enc.json</a>
+            <button type="button" class="button button-primary btn-sm" data-action="restore-backup" data-code="${safe(b.id)}">Restore</button>
+          </td>
+        </tr>`).join('')
+        : '<tr><td colspan="5"><div class="empty-state">No encrypted snapshots created yet. Auto-backups run every 24h or click Create Snapshot.</div></td></tr>';
+
+  return `<div class="section-toolbar"><div><h2>Security, Access Permissions, Audit Log &amp; Backups</h2><p>Role: <strong>${safe(adminProfile?.role || 'Staff')}</strong> · Active Permissions: ${permBadges}</p></div>
+    ${hasPermission('manage_backups') ? '<button type="button" class="button button-primary" data-action="create-backup"><span>+</span> Create Encrypted Backup</button>' : ''}</div>
+    ${mfaSection}
+    ${rbacSection}
+    <section class="panel table-panel" style="margin-bottom:16px"><div class="panel-header"><div><h3>Medical Record Access Audit Log</h3><p>Immutable per-hospital log of every record read, creation, share consent &amp; revocation</p></div></div><div class="table-wrap"><table><thead><tr><th>Time &amp; ID</th><th>Actor</th><th>Action</th><th>Record</th><th>Details</th></tr></thead><tbody>${auditRows}</tbody></table></div></section>
+    <section class="panel table-panel"><div class="panel-header"><div><h3>Encrypted Backup &amp; Disaster Recovery (AES-256-GCM)</h3><p>Regular automatic + manual SHA-256 verified encrypted snapshots strictly isolated per hospital</p></div></div><div class="table-wrap"><table><thead><tr><th>Backup ID</th><th>Encryption</th><th>Snapshot Summary</th><th>SHA-256 Checksum</th><th>Action</th></tr></thead><tbody>${backupRows}</tbody></table></div></section>`;
 }
 
 function centralView() {
@@ -774,7 +880,7 @@ function setupPageFilters() {
 }
 
 function render() {
-  const titles = { dashboard: 'Dashboard', appointments: 'Appointments', queue: 'OPD Queue', emergency: 'Emergency & ICU', patients: 'Patients', doctors: 'Doctors', records: 'Health Records', departments: 'Departments', billing: 'Billing', hospitals: 'Hospitals', central: 'Central Network', settings: 'Settings', help: 'Help & support' };
+  const titles = { dashboard: 'Dashboard', appointments: 'Appointments', queue: 'OPD Queue', emergency: 'Emergency & ICU', patients: 'Patients', doctors: 'Doctors', records: 'Health Records', departments: 'Departments', billing: 'Billing', hospitals: 'Hospitals', central: 'Central Network', security: 'Security & Backups', settings: 'Settings', help: 'Help & support' };
   pageTitle.textContent = titles[currentPage] || 'Dashboard';
   const views = {
     dashboard: dashboardView,
@@ -788,6 +894,7 @@ function render() {
     billing: billingView,
     hospitals: hospitalsView,
     central: centralView,
+    security: securityView,
     settings: settingsView,
     help: helpView
   };
@@ -796,8 +903,8 @@ function render() {
   });
   pageContent.innerHTML = (views[currentPage] || dashboardView)();
   setupPageFilters();
-  if (currentPage === 'settings') {
-    renderAdminList();
+  if (currentPage === 'settings' || currentPage === 'security') {
+    if (currentPage === 'settings') renderAdminList();
     if (!adminAccountsLoaded) loadAdmins();
   }
   const welcomeHeading = pageContent.querySelector('.welcome-row h2');
@@ -975,6 +1082,36 @@ async function loadMedicalRecords() {
     medicalRecordsError = error.message;
   } finally {
     medicalRecordsLoading = false;
+    render();
+  }
+}
+
+async function loadAuditLogs() {
+  if (!hasPermission('view_audit_logs')) return;
+  auditLogsLoading = true;
+  try {
+    auditLogs = await apiRequest('security/audit-logs');
+    auditLogsError = '';
+  } catch (error) {
+    auditLogs = [];
+    auditLogsError = error.message;
+  } finally {
+    auditLogsLoading = false;
+    render();
+  }
+}
+
+async function loadEncryptedBackups() {
+  if (!hasPermission('manage_backups')) return;
+  backupsLoading = true;
+  try {
+    encryptedBackups = await apiRequest('security/backups');
+    backupsError = '';
+  } catch (error) {
+    encryptedBackups = [];
+    backupsError = error.message;
+  } finally {
+    backupsLoading = false;
     render();
   }
 }
@@ -1846,7 +1983,7 @@ function setAuthMode(mode, message = '') {
   authSubmit.disabled = false;
 }
 
-function showOtpStep(challengeToken, phoneMasked, demoCode = '') {
+function showOtpStep(challengeToken, phoneMasked, demoCode = '', mfaMethod = '') {
   pendingChallengeToken = challengeToken;
   pendingPhoneMasked = phoneMasked;
   authForm.hidden = true;
@@ -1854,10 +1991,15 @@ function showOtpStep(challengeToken, phoneMasked, demoCode = '') {
   if (resetForm) resetForm.hidden = true;
   authModeToggle.hidden = true;
   if (authForgotToggle) authForgotToggle.hidden = true;
-  otpIntro.textContent = demoCode
-    ? `LOCAL DEMO OTP: ${demoCode}. It was not sent by SMS. Use it to continue. It expires in 10 minutes.`
-    : `Enter the SMS code sent to ${phoneMasked}. The code expires after a short time.`;
-  document.getElementById('otpCodeLabel').textContent = demoCode ? 'Local demo verification code' : 'SMS verification code';
+  if (mfaMethod === 'totp') {
+    otpIntro.textContent = 'Multi-Factor Authentication: Enter the 6-digit code from your Authenticator App.';
+    document.getElementById('otpCodeLabel').textContent = 'Authenticator App 6-digit MFA code';
+  } else {
+    otpIntro.textContent = demoCode
+      ? `MFA VERIFICATION CODE: ${demoCode}. Enter this code to continue (expires in 10 minutes).`
+      : `Enter the SMS code sent to ${phoneMasked}. The code expires after a short time.`;
+    document.getElementById('otpCodeLabel').textContent = demoCode ? 'MFA verification code' : 'SMS verification code';
+  }
   otpMessage.hidden = true;
   otpMessage.textContent = '';
   otpForm.elements.code.value = '';
@@ -1925,7 +2067,9 @@ function enterApplication(admin) {
   loadInvoices();
   loadHospitals();
   loadEmergencyAlerts();
-  loadMedicalRecords();
+  if (hasPermission('manage_records')) loadMedicalRecords();
+  if (hasPermission('view_audit_logs')) loadAuditLogs();
+  if (hasPermission('manage_backups')) loadEncryptedBackups();
   if (adminProfile?.isCentralAdmin) loadCentralNetwork();
   if (new URLSearchParams(window.location.search).get('register') === 'hospital' && adminProfile?.isFounder) {
     currentPage = 'hospitals';
@@ -2092,6 +2236,81 @@ document.addEventListener('click', (event) => {
   if (action === 'add-department') { openDataModal('department'); return; }
   if (action === 'add-hospital') { openDataModal('hospital'); return; }
   if (action === 'add-medical-record') { openDataModal('medicalRecord'); return; }
+  if (action === 'setup-mfa') {
+    actionElement.disabled = true;
+    apiRequest('auth/mfa/setup', { method: 'POST' })
+      .then((res) => {
+        pendingMfaSetup = res;
+        render();
+        showToast(res.message || 'Scan secret in Authenticator App.');
+      })
+      .catch((err) => { actionElement.disabled = false; showToast(err.message); });
+    return;
+  }
+  if (action === 'disable-mfa') {
+    const pwd = window.prompt('Enter your current password to disable MFA:');
+    if (!pwd) return;
+    actionElement.disabled = true;
+    apiRequest('auth/mfa/disable', { method: 'POST', body: JSON.stringify({ password: pwd }) })
+      .then((res) => {
+        if (adminProfile) adminProfile.mfaEnabled = false;
+        pendingMfaSetup = null;
+        render();
+        showToast(res.message || 'MFA disabled.');
+      })
+      .catch((err) => { actionElement.disabled = false; showToast(err.message); });
+    return;
+  }
+  if (action === 'toggle-hospital-mfa') {
+    const nextVal = actionElement.dataset.next === 'true';
+    actionElement.disabled = true;
+    apiRequest('hospitals/current/mfa', { method: 'PATCH', body: JSON.stringify({ mfaRequired: nextVal }) })
+      .then((res) => {
+        if (adminProfile) adminProfile.hospitalMfaRequired = Boolean(res.mfaRequired);
+        render();
+        showToast(res.message || 'Hospital MFA policy updated.');
+      })
+      .catch((err) => { actionElement.disabled = false; showToast(err.message); });
+    return;
+  }
+  if (action === 'save-admin-perms') {
+    const id = Number(actionElement.dataset.id);
+    const checked = [...document.querySelectorAll(`input[name="perm_${id}"]:checked`)].map((el) => el.value);
+    actionElement.disabled = true;
+    apiRequest(`admins/${id}/permissions`, { method: 'PATCH', body: JSON.stringify({ permissions: checked }) })
+      .then((res) => {
+        adminAccounts = adminAccounts.map((a) => Number(a.id) === id ? { ...a, permissions: res.permissions } : a);
+        actionElement.disabled = false;
+        showToast(res.message || 'Permissions saved.');
+      })
+      .catch((err) => { actionElement.disabled = false; showToast(err.message); });
+    return;
+  }
+  if (action === 'create-backup') {
+    actionElement.disabled = true;
+    apiRequest('security/backups', { method: 'POST' })
+      .then((res) => {
+        showToast(res.message || 'Encrypted backup created.');
+        loadEncryptedBackups();
+        loadAuditLogs();
+      })
+      .catch((err) => { actionElement.disabled = false; showToast(err.message); });
+    return;
+  }
+  if (action === 'restore-backup') {
+    const code = actionElement.dataset.code;
+    if (!window.confirm(`Decrypt & restore missing hospital records from ${code}?`)) return;
+    actionElement.disabled = true;
+    apiRequest(`security/backups/${encodeURIComponent(code)}/restore`, { method: 'POST' })
+      .then((res) => {
+        showToast(res.message || 'Encrypted backup restored.');
+        loadPatients();
+        loadMedicalRecords();
+        loadAuditLogs();
+      })
+      .catch((err) => { actionElement.disabled = false; showToast(err.message); });
+    return;
+  }
   if (action === 'queue-status') {
     const code = actionElement.dataset.code;
     const queueStatus = actionElement.dataset.queueStatus;
@@ -2547,7 +2766,7 @@ authForm?.addEventListener('submit', async (event) => {
         return;
       }
       if (result.otpRequired) {
-        showOtpStep(result.challengeToken, result.phoneMasked, result.demoCode || '');
+        showOtpStep(result.challengeToken, result.phoneMasked, result.demoCode || '', result.mfaMethod || '');
         return;
       }
     }
@@ -2742,6 +2961,21 @@ pageContent?.addEventListener('submit', (event) => {
     }).finally(() => {
       if (submitBtn) submitBtn.disabled = false;
     });
+    return;
+  }
+  if (event.target.id === 'verifyMfaSetupForm') {
+    event.preventDefault();
+    const form = event.target;
+    const code = String(new FormData(form).get('code') || '').trim();
+    apiRequest('auth/mfa/enable', {
+      method: 'POST',
+      body: JSON.stringify({ code })
+    }).then((res) => {
+      if (adminProfile) adminProfile.mfaEnabled = true;
+      pendingMfaSetup = null;
+      render();
+      showToast(res.message || 'MFA activated on your account!');
+    }).catch((err) => showToast(err.message));
     return;
   }
   if (event.target.id === 'redeemShareForm') {
