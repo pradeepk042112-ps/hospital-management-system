@@ -642,7 +642,7 @@ function securityView() {
     ${hasPermission('manage_backups') ? '<button type="button" class="button button-primary" data-action="create-backup"><span>+</span> Create Encrypted Backup</button>' : ''}</div>
     ${mfaSection}
     ${rbacSection}
-    <section class="panel table-panel" style="margin-bottom:16px"><div class="panel-header"><div><h3>Medical Record Access Audit Log</h3><p>Immutable per-hospital log of every record read, creation, share consent &amp; revocation</p></div></div><div class="table-wrap"><table><thead><tr><th>Time &amp; ID</th><th>Actor</th><th>Action</th><th>Record</th><th>Details</th></tr></thead><tbody>${auditRows}</tbody></table></div></section>
+    <section class="panel table-panel" style="margin-bottom:16px"><div class="panel-header"><div><h3>Medical Record &amp; Security Audit Log (CERT-In 180+ Day Retention)</h3><p>Tamper-evident SHA-256 hash-chained log with +05:30 IST timestamps per hospital</p></div>${hasPermission('view_audit_logs') ? '<button type="button" class="button button-quiet btn-sm" data-action="verify-audit-chain">Verify Integrity Chain</button>' : ''}</div><div class="table-wrap"><table><thead><tr><th>Time &amp; ID</th><th>Actor</th><th>Action</th><th>Record</th><th>Details</th></tr></thead><tbody>${auditRows}</tbody></table></div></section>
     <section class="panel table-panel"><div class="panel-header"><div><h3>Encrypted Backup &amp; Disaster Recovery (AES-256-GCM)</h3><p>Regular automatic + manual SHA-256 verified encrypted snapshots strictly isolated per hospital</p></div></div><div class="table-wrap"><table><thead><tr><th>Backup ID</th><th>Encryption</th><th>Snapshot Summary</th><th>SHA-256 Checksum</th><th>Action</th></tr></thead><tbody>${backupRows}</tbody></table></div></section>`;
 }
 
@@ -2293,6 +2293,18 @@ document.addEventListener('click', (event) => {
         showToast(res.message || 'Encrypted backup created.');
         loadEncryptedBackups();
         loadAuditLogs();
+      })
+      .catch((err) => { actionElement.disabled = false; showToast(err.message); });
+    return;
+  }
+  if (action === 'verify-audit-chain') {
+    actionElement.disabled = true;
+    apiRequest('security/audit-logs/verify')
+      .then((res) => {
+        actionElement.disabled = false;
+        showToast(res.chainIntact
+          ? `Audit chain intact (${res.verifiedEntries} SHA-256 linked entries).`
+          : 'WARNING: Audit chain mismatch detected!');
       })
       .catch((err) => { actionElement.disabled = false; showToast(err.message); });
     return;
@@ -4423,6 +4435,35 @@ patientAuthForm?.addEventListener('submit', async (event) => {
     }
   } finally {
     submitBtn.disabled = false;
+  }
+});
+
+document.getElementById('patientDpdpExportBtn')?.addEventListener('click', async () => {
+  try {
+    const bundle = await apiRequest('public/patient/dpdp/export');
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `arogyadesk-dpdp-export-${localDateISO()}.json`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('DPDP personal health data exported.');
+  } catch (error) {
+    showToast(error.message);
+  }
+});
+
+document.getElementById('patientDpdpRevokeAllBtn')?.addEventListener('click', async () => {
+  if (!window.confirm('Withdraw all active medical record sharing consents across hospitals?')) return;
+  try {
+    const res = await apiRequest('public/patient/dpdp/erasure-request', { method: 'POST' });
+    showToast(res.message || 'All consents withdrawn.');
+    loadPatientRecords();
+  } catch (error) {
+    showToast(error.message);
   }
 });
 

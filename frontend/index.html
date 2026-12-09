@@ -10,7 +10,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <title>ArogyaDesk | All-India Healthcare, OPD &amp; Hospital Network</title>
-  <link rel="stylesheet" href="style.css?v=sec-rbac-mfa-20261210" />
+  <link rel="stylesheet" href="style.css?v=sec-first-20261210" />
 </head>
 <body data-portal="gateway">
   <main class="auth-screen gateway-screen" aria-labelledby="gatewayTitle">
@@ -85,26 +85,6 @@
       </footer>
     </section>
   </main>
-  <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
-    }
-    (function () {
-      let deferredPrompt = null;
-      const btn = document.getElementById('pwaGatewayInstallBtn');
-      window.addEventListener('beforeinstallprompt', (e) => {
-        e.preventDefault();
-        deferredPrompt = e;
-        if (btn) btn.hidden = false;
-      });
-      btn?.addEventListener('click', async () => {
-        if (!deferredPrompt) return;
-        deferredPrompt.prompt();
-        await deferredPrompt.userChoice;
-        deferredPrompt = null;
-        btn.hidden = true;
-      });
-    })();
-  </script>
+  <script src="pwa-init.js?v=sec-first-20261210" defer></script>
 </body>
 </html>

@@ -1,12 +1,13 @@
-const CACHE_NAME = 'arogyadesk-shell-v20261210-sec';
+const CACHE_NAME = 'arogyadesk-shell-v20261210-secfirst';
 const STATIC_SHELL = [
   '/',
   '/patient',
   '/staff',
   '/icon.svg',
   '/manifest.webmanifest',
-  '/style.css?v=sec-rbac-mfa-20261210',
-  '/script.js?v=sec-rbac-mfa-20261210'
+  '/pwa-init.js?v=sec-first-20261210',
+  '/style.css?v=sec-first-20261210',
+  '/script.js?v=sec-first-20261210'
 ];
 
 self.addEventListener('install', (event) => {

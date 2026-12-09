@@ -10,8 +10,8 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" href="icon.svg" />
   <title>ArogyaDesk | Patient OPD, Emergency SOS &amp; Health Records</title>
-  <link rel="stylesheet" href="style.css?v=sec-rbac-mfa-20261210" />
-  <script src="script.js?v=sec-rbac-mfa-20261210" defer></script>
+  <link rel="stylesheet" href="style.css?v=sec-first-20261210" />
+  <script src="script.js?v=sec-first-20261210" defer></script>
 </head>
 <body data-portal="patient">
   <main class="auth-screen" id="authScreen" aria-labelledby="patientPortalHeading">
@@ -183,8 +183,12 @@
       <section class="panel table-panel patient-bookings-panel" id="patientRecordsSection" hidden>
         <div class="panel-header">
           <div>
-            <h3>My Digital Health Records &amp; Consent Sharing</h3>
-            <p id="patientRecordsSummary">Hospital prescriptions, lab reports &amp; medical history — only shared when you generate a consent code.</p>
+            <h3>My Digital Health Records &amp; Consent Sharing (DPDP Act Rights)</h3>
+            <p id="patientRecordsSummary">Hospital prescriptions, lab reports &amp; medical history — encrypted at rest and shared only with your explicit consent code.</p>
+          </div>
+          <div class="section-actions">
+            <button type="button" class="button button-quiet btn-sm" id="patientDpdpExportBtn">Export My Data (DPDP)</button>
+            <button type="button" class="button button-quiet btn-sm" id="patientDpdpRevokeAllBtn">Withdraw All Consents</button>
           </div>
         </div>
         <div id="patientRecordsList" class="records-vault-grid"></div>
