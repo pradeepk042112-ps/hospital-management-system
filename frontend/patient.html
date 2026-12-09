@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>ArogyaDesk | Patient OPD &amp; Appointment Portal</title>
-  <link rel="stylesheet" href="style.css?v=patient-pay-20261207" />
-  <script src="script.js?v=patient-pay-20261207" defer></script>
+  <link rel="stylesheet" href="style.css?v=add-hospital-20261209" />
+  <script src="script.js?v=add-hospital-20261209" defer></script>
 </head>
 <body data-portal="patient">
   <main class="auth-screen" id="authScreen" aria-labelledby="patientPortalHeading">
@@ -23,6 +23,7 @@
         <div class="portal-topbar-actions">
           <button class="button button-primary" id="portalPatientAuthBtn" type="button">Patient login</button>
           <a class="button button-quiet" href="/staff">Hospital staff portal</a>
+          <a class="button button-quiet" href="/staff?register=hospital">+ Add hospital</a>
         </div>
       </div>
     </header>
@@ -65,6 +66,7 @@
             <span>Search</span>
             <input id="publicHospitalSearch" type="search" placeholder="Hospital name or city..." aria-label="Search hospitals" />
           </label>
+          <a class="button button-quiet" href="/staff?register=hospital">+ Add hospital</a>
         </div>
       </div>
 

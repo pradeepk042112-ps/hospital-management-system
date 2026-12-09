@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>ArogyaDesk | Hospital Staff &amp; Founder Portal</title>
-  <link rel="stylesheet" href="style.css?v=patient-pay-20261207" />
-  <script src="script.js?v=patient-pay-20261207" defer></script>
+  <link rel="stylesheet" href="style.css?v=add-hospital-20261209" />
+  <script src="script.js?v=add-hospital-20261209" defer></script>
 </head>
 <body data-portal="staff">
   <main class="auth-screen" id="authScreen" aria-labelledby="authTitle">
@@ -56,6 +56,13 @@
           <div class="form-row" id="authHospitalMetaRow" hidden>
             <label class="form-field" id="authHospitalTypeField">Hospital category<select name="hospitalType"><option value="private">Private / Multi-Specialty</option><option value="government">Government Hospital / CHC</option></select></label>
             <label class="form-field" id="authHospitalCityField">City (optional)<input name="city" maxlength="100" placeholder="e.g. Lucknow" /></label>
+          </div>
+          <div id="authHospitalExtraRow" hidden>
+            <label class="form-field" id="authHospitalAddressField">Address (optional)<input name="address" maxlength="255" placeholder="e.g. Civil Lines, Station Road" /></label>
+            <div class="form-row">
+              <label class="form-field" id="authHospitalStateField">State (optional)<input name="state" maxlength="100" placeholder="e.g. Uttar Pradesh" /></label>
+              <label class="form-field" id="authHospitalPhoneField">Hospital helpline (optional)<input name="hospitalPhone" maxlength="20" placeholder="e.g. 0522-2234100" /></label>
+            </div>
           </div>
           <label class="form-field" id="authEmailField">Email address<input name="email" type="email" maxlength="150" autocomplete="email" placeholder="admin@hospital.org" /></label>
           <label class="form-field" id="authPhoneField"><span id="authPhoneLabel">Mobile number</span><input name="phone" type="tel" maxlength="20" autocomplete="tel" placeholder="9876543210" /></label>
@@ -126,6 +133,10 @@
 
       <div class="nav-label nav-label-spaced">ADMINISTRATION</div>
       <nav class="main-nav" aria-label="Administration">
+        <button class="nav-link" data-page="hospitals">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"/><path d="M12 7v4"/><path d="M10 9h4"/><path d="M9 21v-4h6v4"/></svg></span>
+          Hospitals
+        </button>
         <button class="nav-link" data-page="settings">
           <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
           Settings

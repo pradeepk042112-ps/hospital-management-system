@@ -68,6 +68,9 @@ let doctors = [];
 let patients = [];
 let departments = [];
 let invoices = [];
+let hospitalsList = [];
+let hospitalsLoading = true;
+let hospitalsError = '';
 
 let appointments = [];
 let appointmentsLoading = true;
@@ -115,6 +118,7 @@ const authHospitalField = document.getElementById('authHospitalField');
 const authJoinHospitalField = document.getElementById('authJoinHospitalField');
 const authStaffRoleField = document.getElementById('authStaffRoleField');
 const authHospitalMetaRow = document.getElementById('authHospitalMetaRow');
+const authHospitalExtraRow = document.getElementById('authHospitalExtraRow');
 const authStaffPinField = document.getElementById('authStaffPinField');
 const authStaffPinLabel = document.getElementById('authStaffPinLabel');
 const authStaffPinHint = document.getElementById('authStaffPinHint');
@@ -354,8 +358,37 @@ function billingView() {
   return `<div class="section-toolbar"><div><h2>Billing</h2><p>Review patient invoices and payment status.</p></div><button class="button button-primary" data-action="new-invoice"><span>+</span> Create invoice</button></div><section class="panel table-panel"><div class="panel-header"><div><h3>Invoices</h3><p>${invoices.length} billing records</p></div><label class="table-search"><span>Search</span><input class="page-search" type="search" placeholder="Search invoices" value="${safe(searchTerm)}" aria-label="Search invoices" /></label></div><div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Patient</th><th>Service</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
+function hospitalsView() {
+  const filtered = filterItems(hospitalsList, ['name', 'city', 'state', 'address', 'hospitalType']);
+  const content = hospitalsLoading
+    ? '<div class="panel empty-state">Loading hospitals...</div>'
+    : hospitalsError
+      ? `<div class="panel empty-state">${safe(hospitalsError)}</div>`
+      : filtered.length
+        ? filtered.map((hospital) => {
+          const isGov = hospital.hospitalType === 'government';
+          const loc = [hospital.address, hospital.city, hospital.state].filter(Boolean).join(', ') || 'Registered hospital facility';
+          return `<article class="hospital-card${hospital.isCurrent ? ' selected' : ''}">
+            <div class="hospital-card-top">
+              <h3>${safe(hospital.name)}</h3>
+              <span class="${isGov ? 'tag-gov' : 'tag-private'}">${isGov ? 'Government Hospital' : 'Private Hospital'}</span>
+            </div>
+            <div class="hospital-meta">
+              <span>${safe(loc)}</span>
+              ${hospital.phone ? `<span>Helpline: ${safe(hospital.phone)}</span>` : ''}
+            </div>
+            <div class="hospital-card-footer">
+              <span>${hospital.isCurrent ? '<span class="admin-you">Current Workspace</span>' : (hospital.pinConfigured ? '<span class="admin-you">Staff PIN Active</span>' : '<span class="admin-badge-revoked">PIN Pending</span>')}</span>
+              <span>${hospital.createdAt ? `Added ${formatDate(hospital.createdAt)}` : ''}</span>
+            </div>
+          </article>`;
+        }).join('')
+        : '<div class="panel empty-state">No hospitals match your search.</div>';
+  return `<div class="section-toolbar"><div><h2>Hospitals</h2><p>Registered Government &amp; Private hospitals across ArogyaDesk.</p></div><button class="button button-primary" data-action="add-hospital"><span>+</span> Add hospital</button></div><div class="hospital-directory">${content}</div>`;
+}
+
 function settingsView() {
-  return `<div class="section-toolbar"><div><h2>Settings</h2><p>Manage display preferences and secure admin accounts.</p></div></div>
+  return `<div class="section-toolbar"><div><h2>Settings</h2><p>Manage display preferences, Staff PIN, and hospitals.</p></div><button class="button button-primary" type="button" data-action="add-hospital"><span>+</span> Add hospital</button></div>
     <div class="settings-layout">
       <form class="panel settings-form" id="settingsForm">
         <div class="settings-section"><h3>Display preferences</h3><p>These choices are saved in this browser.</p>
@@ -475,7 +508,7 @@ function setupPageFilters() {
 }
 
 function render() {
-  const titles = { dashboard: 'Dashboard', appointments: 'Appointments', patients: 'Patients', doctors: 'Doctors', departments: 'Departments', billing: 'Billing', settings: 'Settings', help: 'Help & support' };
+  const titles = { dashboard: 'Dashboard', appointments: 'Appointments', patients: 'Patients', doctors: 'Doctors', departments: 'Departments', billing: 'Billing', hospitals: 'Hospitals', settings: 'Settings', help: 'Help & support' };
   pageTitle.textContent = titles[currentPage] || 'Dashboard';
   const views = {
     dashboard: dashboardView,
@@ -484,6 +517,7 @@ function render() {
     doctors: doctorsView,
     departments: departmentsView,
     billing: billingView,
+    hospitals: hospitalsView,
     settings: settingsView,
     help: helpView
   };
@@ -668,6 +702,21 @@ function renderAdminList() {
     : '<p class="detail-empty">No staff accounts found.</p>';
 }
 
+async function loadHospitals() {
+  hospitalsLoading = true;
+  hospitalsError = '';
+  try {
+    hospitalsList = await apiRequest('hospitals');
+    publicHospitalsCache = Array.isArray(hospitalsList) ? hospitalsList : [];
+  } catch (error) {
+    hospitalsList = [];
+    hospitalsError = error.message;
+  } finally {
+    hospitalsLoading = false;
+    if (currentPage === 'hospitals') render();
+  }
+}
+
 async function loadAdmins() {
   try {
     adminAccounts = await apiRequest('admins');
@@ -758,6 +807,33 @@ function openDataModal(type, record = null) {
         <label class="form-field">Service<input name="service" required maxlength="180" placeholder="e.g. Consultation · Cardiology" /></label>
         <div class="form-row"><label class="form-field">Amount (₹)<input name="amount" type="number" min="0" step="0.01" required /></label>
         <label class="form-field">Status<select name="status" required><option>Pending</option><option>Paid</option><option>Cancelled</option></select></label></div>`
+    },
+    hospital: {
+      eyebrow: 'HOSPITAL REGISTRATION',
+      title: 'Add a new hospital',
+      intro: 'The new hospital is seeded with clinical departments & doctors and appears in the Patient Directory.',
+      submit: 'Create hospital',
+      fields: `<label class="form-field">Hospital name<input name="name" required maxlength="150" placeholder="e.g. Apex Medical Center" /></label>
+        <div class="form-row">
+          <label class="form-field">Category<select name="hospitalType" required><option value="private">Private / Multi-Specialty</option><option value="government">Government Hospital / CHC</option></select></label>
+          <label class="form-field">City (optional)<input name="city" maxlength="100" placeholder="e.g. Lucknow" /></label>
+        </div>
+        <label class="form-field">Address (optional)<input name="address" maxlength="255" placeholder="e.g. Gomti Nagar, Sector 6" /></label>
+        <div class="form-row">
+          <label class="form-field">State (optional)<input name="state" maxlength="100" placeholder="e.g. Uttar Pradesh" /></label>
+          <label class="form-field">Helpline phone (optional)<input name="phone" maxlength="20" placeholder="e.g. 0522-4012300" /></label>
+        </div>
+        <label class="form-field">Hospital Staff PIN (4–20 characters)<input name="staffPin" type="password" required minlength="4" maxlength="20" autocomplete="off" placeholder="Secret PIN for this hospital's staff &amp; doctors" /></label>
+        <details style="margin-top:6px"><summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--navy)">Optional: Also create Main Founder account for this hospital</summary>
+          <div style="display:grid;gap:10px;margin-top:10px">
+            <label class="form-field">Founder full name<input name="founderName" maxlength="100" placeholder="e.g. Dr. Rajesh Sharma" /></label>
+            <label class="form-field">Founder email<input name="founderEmail" type="email" maxlength="150" placeholder="founder@hospital.org" /></label>
+            <div class="form-row">
+              <label class="form-field">Founder mobile<input name="founderPhone" type="tel" maxlength="20" placeholder="9876543210" /></label>
+              <label class="form-field">Founder password<input name="founderPassword" type="password" minlength="6" maxlength="200" placeholder="Min 6 characters" /></label>
+            </div>
+          </div>
+        </details>`
     }
   };
   const configuration = configurations[type];
@@ -1176,6 +1252,7 @@ function updateAuthRegisterSubmode() {
   const isJoin = regType === 'join_hospital';
   if (authHospitalField) authHospitalField.hidden = isJoin;
   if (authHospitalMetaRow) authHospitalMetaRow.hidden = isJoin;
+  if (authHospitalExtraRow) authHospitalExtraRow.hidden = isJoin;
   if (authJoinHospitalField) authJoinHospitalField.hidden = !isJoin;
   if (authStaffRoleField) authStaffRoleField.hidden = !isJoin;
   if (authForm.elements.hospitalName) authForm.elements.hospitalName.required = !isJoin;
@@ -1259,6 +1336,7 @@ function setAuthMode(mode, message = '') {
     if (authJoinHospitalField) authJoinHospitalField.hidden = true;
     if (authStaffRoleField) authStaffRoleField.hidden = true;
     if (authHospitalMetaRow) authHospitalMetaRow.hidden = true;
+    if (authHospitalExtraRow) authHospitalExtraRow.hidden = true;
     if (authForm.elements.hospitalName) authForm.elements.hospitalName.required = false;
     if (joinHospitalSelect) joinHospitalSelect.required = false;
     if (authEmailField) authEmailField.hidden = false;
@@ -1296,6 +1374,7 @@ function setAuthMode(mode, message = '') {
     if (authJoinHospitalField) authJoinHospitalField.hidden = true;
     if (authStaffRoleField) authStaffRoleField.hidden = true;
     if (authHospitalMetaRow) authHospitalMetaRow.hidden = true;
+    if (authHospitalExtraRow) authHospitalExtraRow.hidden = true;
     if (authForm.elements.hospitalName) authForm.elements.hospitalName.required = false;
     if (joinHospitalSelect) joinHospitalSelect.required = false;
     if (authEmailField) authEmailField.hidden = false;
@@ -1403,6 +1482,12 @@ function enterApplication(admin) {
   loadDoctors();
   loadDepartments();
   loadInvoices();
+  loadHospitals();
+  if (new URLSearchParams(window.location.search).get('register') === 'hospital') {
+    currentPage = 'hospitals';
+    render();
+    openDataModal('hospital');
+  }
 }
 
 const PORTAL_MODE = document.body?.dataset?.portal || 'gateway';
@@ -1418,8 +1503,12 @@ async function checkAuthentication() {
     smsConfigured = Boolean(status.smsConfigured);
     demoOtpEnabled = Boolean(status.demoOtpEnabled);
     demoSmsEnabled = Boolean(status.demoSmsEnabled);
+    const wantsHospitalReg = new URLSearchParams(window.location.search).get('register') === 'hospital';
     if (status.authenticated && status.admin) {
       enterApplication(status.admin);
+    } else if (wantsHospitalReg) {
+      if (authForm?.elements.registrationType) authForm.elements.registrationType.value = 'new_hospital';
+      setAuthMode('register');
     } else {
       setAuthMode('login');
     }
@@ -1557,6 +1646,7 @@ document.addEventListener('click', (event) => {
   if (action === 'new-patient') { openPatientModal(); return; }
   if (action === 'add-doctor') { openDataModal('doctor'); return; }
   if (action === 'add-department') { openDataModal('department'); return; }
+  if (action === 'add-hospital') { openDataModal('hospital'); return; }
   if (action === 'new-invoice') { openDataModal('invoice'); return; }
   if (action === 'edit-record') {
     const type = actionElement.dataset.type;
@@ -1834,6 +1924,9 @@ authForm?.addEventListener('submit', async (event) => {
       const hospitalId = String(data.get('hospitalId') || '').trim();
       const hospitalType = String(data.get('hospitalType') || 'private');
       const city = String(data.get('city') || '').trim();
+      const address = String(data.get('address') || '').trim();
+      const state = String(data.get('state') || '').trim();
+      const hospitalPhone = String(data.get('hospitalPhone') || '').trim();
       const staffRole = String(data.get('staffRole') || 'Doctor');
       const result = await apiRequest('auth/register', {
         method: 'POST',
@@ -1848,6 +1941,9 @@ authForm?.addEventListener('submit', async (event) => {
           hospitalId,
           hospitalType,
           city,
+          address,
+          state,
+          hospitalPhone,
           staffRole
         })
       });
@@ -2217,6 +2313,21 @@ dataForm?.addEventListener('submit', async (event) => {
       patientMessage: String(data.get('patientMessage')).trim(),
       doctorInstructions: String(data.get('doctorInstructions')).trim()
     };
+  } else if (dataType === 'hospital') {
+    endpoint = 'hospitals';
+    payload = {
+      name: String(data.get('name')).trim(),
+      hospitalType: String(data.get('hospitalType') || 'private'),
+      city: String(data.get('city') || '').trim(),
+      address: String(data.get('address') || '').trim(),
+      state: String(data.get('state') || '').trim(),
+      phone: String(data.get('phone') || '').trim(),
+      staffPin: String(data.get('staffPin') || '').trim(),
+      founderName: String(data.get('founderName') || '').trim(),
+      founderEmail: String(data.get('founderEmail') || '').trim(),
+      founderPhone: normalizeMobilePhone(String(data.get('founderPhone') || '').trim()),
+      founderPassword: String(data.get('founderPassword') || '')
+    };
   } else {
     endpoint = `invoices${editedRecord ? `/${encodeURIComponent(editedRecord.id)}` : ''}`;
     payload = {
@@ -2232,11 +2343,12 @@ dataForm?.addEventListener('submit', async (event) => {
       method,
       body: JSON.stringify(payload)
     });
-    const pageForType = { doctor: 'doctors', department: 'departments', patient: 'patients', invoice: 'billing' };
+    const pageForType = { doctor: 'doctors', department: 'departments', patient: 'patients', hospital: 'hospitals', invoice: 'billing' };
     const messageForType = {
       doctor: editedRecord ? 'Doctor updated in the database.' : 'Doctor saved to the database.',
       department: editedRecord ? 'Department updated in the database.' : 'Department saved to the database.',
       patient: editedRecord ? 'Patient updated in the database.' : 'Patient saved to the database.',
+      hospital: saved.message || 'New hospital added and seeded with doctors & departments.',
       invoice: editedRecord ? 'Invoice updated in the database.' : 'Invoice saved to the database.'
     };
     const replaceOrAdd = (items) => editedRecord
@@ -2261,6 +2373,11 @@ dataForm?.addEventListener('submit', async (event) => {
       patients = replaceOrAdd(patients);
       patientsError = '';
       patientsLoading = false;
+    } else if (dataType === 'hospital') {
+      hospitalsList = replaceOrAdd(hospitalsList);
+      publicHospitalsCache = Array.isArray(hospitalsList) ? hospitalsList : [];
+      hospitalsError = '';
+      hospitalsLoading = false;
     } else {
       invoices = replaceOrAdd(invoices);
       invoicesError = '';
