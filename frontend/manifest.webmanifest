@@ -1,10 +1,39 @@
 {
-  "name": "ArogyaDesk Hospital & OPD Portal",
+  "name": "ArogyaDesk — National Healthcare & Hospital Network",
   "short_name": "ArogyaDesk",
-  "description": "Search registered hospitals and book scheduled or emergency appointments.",
-  "start_url": "./",
+  "description": "All-India Government & Private Hospital Directory, Smart OPD Queue, Emergency SOS, and Digital Health Records.",
+  "start_url": "/patient",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#f5f8fc",
-  "theme_color": "#16a995",
-  "scope": "./"
+  "orientation": "portrait-primary",
+  "theme_color": "#0f766e",
+  "background_color": "#f2f4f7",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Patient OPD Portal",
+      "short_name": "OPD Booking",
+      "url": "/patient",
+      "icons": [{ "src": "/icon.svg", "sizes": "any" }]
+    },
+    {
+      "name": "Emergency SOS Dispatch",
+      "short_name": "Emergency SOS",
+      "url": "/patient#sos",
+      "icons": [{ "src": "/icon.svg", "sizes": "any" }]
+    },
+    {
+      "name": "Hospital Staff & Doctor Desk",
+      "short_name": "Staff Portal",
+      "url": "/staff",
+      "icons": [{ "src": "/icon.svg", "sizes": "any" }]
+    }
+  ]
 }

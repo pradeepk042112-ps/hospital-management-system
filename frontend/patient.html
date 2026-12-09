@@ -8,9 +8,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <title>ArogyaDesk | Patient OPD &amp; Appointment Portal</title>
-  <link rel="stylesheet" href="style.css?v=founder-only-hosp-20261209" />
-  <script src="script.js?v=founder-only-hosp-20261209" defer></script>
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <title>ArogyaDesk | Patient OPD, Emergency SOS &amp; Health Records</title>
+  <link rel="stylesheet" href="style.css?v=razorpay-20261210" />
+  <script src="script.js?v=razorpay-20261210" defer></script>
 </head>
 <body data-portal="patient">
   <main class="auth-screen" id="authScreen" aria-labelledby="patientPortalHeading">
@@ -21,6 +22,9 @@
           <span>Arogya<span class="brand-light">Desk</span><small>PATIENT OPD PORTAL</small></span>
         </a>
         <div class="portal-topbar-actions">
+          <button class="button button-sos" id="openEmergencySosBtn" type="button">Emergency SOS</button>
+          <button class="button button-quiet" id="openCompareHospitalsBtn" type="button">Compare (<span id="compareCount">0</span>)</button>
+          <button class="button button-quiet" id="pwaInstallBtn" type="button" hidden>Install App</button>
           <button class="button button-primary" id="portalPatientAuthBtn" type="button">Patient login</button>
           <a class="button button-quiet" href="/staff">Hospital staff portal</a>
         </div>
@@ -51,9 +55,10 @@
     <section class="public-portal" id="publicBookingCard">
       <div class="portal-intro-bar">
         <div>
-          <span class="eyebrow">DEDICATED PATIENT PORTAL</span>
-          <h1 id="patientPortalHeading">Hospital Directory &amp; Appointment Registration</h1>
-          <p class="auth-intro">Browse registered Government and Private hospitals below, compare OPD fees, and book an appointment.</p>
+          <span class="eyebrow">ALL-INDIA HOSPITAL NETWORK · PATIENT DASHBOARD</span>
+          <h1 id="patientPortalHeading">Hospital Directory, Live ICU Beds &amp; OPD Registration</h1>
+          <p class="auth-intro">Search Government and Private hospitals by State &amp; District, compare verified fees and facilities, track live OPD tokens, trigger Emergency SOS, and share Digital Health Records with consent.</p>
+          <div class="network-counters" id="hospitalNetworkCounters" aria-live="polite"></div>
         </div>
         <div class="portal-filter-row">
           <div class="portal-filter-tabs" role="group" aria-label="Filter hospitals by category">
@@ -61,6 +66,14 @@
             <button type="button" class="portal-filter-btn" data-hospital-filter="government">Government Hospitals</button>
             <button type="button" class="portal-filter-btn" data-hospital-filter="private">Private Hospitals</button>
           </div>
+          <label class="portal-search-box">
+            <span>State</span>
+            <select id="publicStateFilter" aria-label="Filter by state"><option value="all">All States</option></select>
+          </label>
+          <label class="portal-search-box">
+            <span>District</span>
+            <select id="publicDistrictFilter" aria-label="Filter by district"><option value="all">All Districts</option></select>
+          </label>
           <label class="portal-search-box">
             <span>Facility</span>
             <select id="publicFacilityFilter" aria-label="Filter by hospital facility">
@@ -82,13 +95,16 @@
             <span>Sort</span>
             <select id="publicHospitalSort" aria-label="Sort hospitals">
               <option value="recommended">Most Facilities</option>
-              <option value="beds">Most Beds</option>
+              <option value="beds">Available Beds</option>
+              <option value="icu">Available ICU</option>
               <option value="fee">Lowest OPD Fee</option>
             </select>
           </label>
+          <label class="portal-check-filter"><input type="checkbox" id="publicVerifiedOnly" /> Verified only</label>
+          <label class="portal-check-filter"><input type="checkbox" id="publicEmergencyOnly" /> 24x7 Emergency &amp; Open ICU</label>
           <label class="portal-search-box">
             <span>Search</span>
-            <input id="publicHospitalSearch" type="search" placeholder="Hospital, city, or facility..." aria-label="Search hospitals" />
+            <input id="publicHospitalSearch" type="search" placeholder="Hospital, city, district..." aria-label="Search hospitals" />
           </label>
         </div>
       </div>
@@ -105,6 +121,7 @@
                 <p id="publicDoctorsSubtitle">Select a hospital above to view its OPD &amp; Emergency doctors.</p>
               </div>
             </div>
+            <div class="queue-strip" id="publicHospitalQueueBox" hidden></div>
             <div class="public-doctor-grid" id="publicDoctorList">
               <div class="empty-state">Loading doctors...</div>
             </div>
@@ -133,15 +150,6 @@
               <label class="form-field">Preferred time<input name="time" type="time" required /></label>
             </div>
             <div class="fee-summary-box" id="publicFeeSummary" hidden></div>
-            <label class="form-field" id="publicPaymentField" hidden>Doctor fee payment
-              <select name="paymentOption">
-                <option value="UPI">Pay Now via UPI / QR</option>
-                <option value="Card">Pay Now via Debit / Credit Card</option>
-                <option value="NetBanking">Pay Now via NetBanking</option>
-                <option value="desk">Pay later at Hospital Desk</option>
-              </select>
-            </label>
-            <label class="form-field" id="publicPayerDetailField" hidden><span id="publicPayerDetailLabel">UPI ID / Payment reference (optional)</span><input name="payerDetail" maxlength="80" placeholder="e.g. patient@upi or card last 4 digits" /></label>
             <p class="auth-message" id="publicBookingMessage" role="status" aria-live="polite" hidden></p>
             <button class="button button-primary auth-submit" id="publicBookingSubmitBtn" type="submit">Submit booking</button>
             <button class="button button-quiet public-back-button" id="publicBookingPatientLoginBtn" type="button">Patient login / track my bookings</button>
@@ -153,17 +161,38 @@
       <section class="panel table-panel patient-bookings-panel" id="patientBookingsSection" hidden>
         <div class="panel-header">
           <div>
-            <h3>My Booked Appointments</h3>
-            <p id="patientBookingsSummary">Your registered hospital visits</p>
+            <h3>My Booked Appointments &amp; Digital Tokens</h3>
+            <p id="patientBookingsSummary">Your registered hospital visits, live queue tokens, payments &amp; refunds</p>
           </div>
           <button type="button" class="button button-quiet" id="patientLogoutBtn">Sign out</button>
         </div>
         <div id="patientBookingsList" class="table-wrap"></div>
       </section>
 
+      <section class="panel table-panel patient-bookings-panel" id="patientEmergenciesSection" hidden>
+        <div class="panel-header">
+          <div>
+            <h3>My Emergency SOS &amp; Ambulance Alerts</h3>
+            <p id="patientEmergenciesSummary">Live ER readiness and ambulance dispatch status</p>
+          </div>
+          <button type="button" class="button button-sos" id="patientSectionSosBtn">Trigger Emergency SOS</button>
+        </div>
+        <div id="patientEmergenciesList" class="table-wrap"></div>
+      </section>
+
+      <section class="panel table-panel patient-bookings-panel" id="patientRecordsSection" hidden>
+        <div class="panel-header">
+          <div>
+            <h3>My Digital Health Records &amp; Consent Sharing</h3>
+            <p id="patientRecordsSummary">Hospital prescriptions, lab reports &amp; medical history — only shared when you generate a consent code.</p>
+          </div>
+        </div>
+        <div id="patientRecordsList" class="records-vault-grid"></div>
+      </section>
+
       <footer class="portal-footer">
         <span>ArogyaDesk Patient Portal</span>
-        <span>Registered Government &amp; Private Hospitals · OPD &amp; Emergency Registration</span>
+        <span>All-India Govt &amp; Private Hospitals · Smart OPD Queue · Emergency SOS · Digital Health Records</span>
       </footer>
     </section>
   </main>
@@ -175,23 +204,78 @@
         <button class="modal-close" id="patientPayModalClose" type="button" aria-label="Close payment modal">×</button>
       </div>
       <div class="fee-summary-box" id="patientPaySummary"></div>
+      <p class="modal-intro">Payment opens Razorpay's secure checkout. Your appointment is marked paid only after the server verifies the captured payment.</p>
       <form id="patientPayForm">
         <input type="hidden" name="code" />
-        <label class="form-field">Payment method
-          <select name="paymentMethod" required>
-            <option value="UPI">UPI / QR Code</option>
-            <option value="Card">Debit / Credit Card</option>
-            <option value="NetBanking">NetBanking</option>
-          </select>
-        </label>
-        <label class="form-field">UPI ID / Card last 4 digits (optional)<input name="payerDetail" maxlength="80" placeholder="e.g. name@upi or 4242" /></label>
         <div class="modal-actions">
           <button class="button button-quiet" type="button" id="patientPayCancelBtn">Cancel</button>
-          <button class="button button-primary" id="patientPaySubmitBtn" type="submit">Confirm payment</button>
+          <button class="button button-primary" id="patientPaySubmitBtn" type="submit">Continue to secure payment</button>
         </div>
       </form>
     </section>
   </div>
+
+  <div class="modal-backdrop" id="compareHospitalsModal" aria-hidden="true">
+    <section class="modal detail-modal" role="dialog" aria-modal="true" aria-labelledby="compareModalTitle">
+      <div class="modal-header">
+        <div><span class="eyebrow">HOSPITAL COMPARISON</span><h2 id="compareModalTitle">Compare Hospitals: Fees, Beds &amp; Facilities</h2></div>
+        <button class="modal-close" id="compareModalClose" type="button" aria-label="Close comparison">×</button>
+      </div>
+      <div id="compareHospitalsContent" class="table-wrap"></div>
+      <div class="modal-actions">
+        <button class="button button-quiet" type="button" id="clearCompareHospitalsBtn">Clear selection</button>
+        <button class="button button-primary" type="button" id="compareModalDoneBtn">Done</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="emergencySosModal" aria-hidden="true">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="emergencySosTitle">
+      <div class="modal-header">
+        <div><span class="eyebrow" style="color:#b42318">24x7 EMERGENCY HEALTHCARE</span><h2 id="emergencySosTitle">Emergency SOS &amp; Ambulance Dispatch</h2></div>
+        <button class="modal-close" id="emergencySosClose" type="button" aria-label="Close SOS modal">×</button>
+      </div>
+      <p class="modal-intro">Alert a hospital’s Emergency Room of an incoming patient, check live ICU beds, and request an ambulance.</p>
+      <div class="sos-result-box" id="emergencySosResult" hidden></div>
+      <form id="emergencySosForm">
+        <label class="form-field">Emergency Hospital (shows live ICU &amp; Ambulances)
+          <select name="hospitalId" required><option value="">Loading hospitals...</option></select>
+        </label>
+        <div class="form-row">
+          <label class="form-field">Patient name<input name="patientName" required maxlength="150" placeholder="e.g. Rakesh Verma" /></label>
+          <label class="form-field">Contact mobile<input name="patientPhone" type="tel" required maxlength="20" placeholder="9876543210" /></label>
+        </div>
+        <div class="form-row">
+          <label class="form-field">Emergency type
+            <select name="emergencyType" required>
+              <option value="Cardiac / Chest Pain">Cardiac / Chest Pain</option>
+              <option value="Road Accident / Trauma">Road Accident / Trauma</option>
+              <option value="Breathing / ICU Critical">Breathing / ICU Critical</option>
+              <option value="Stroke / Neurological">Stroke / Neurological</option>
+              <option value="Maternity / Pediatric Emergency">Maternity / Pediatric Emergency</option>
+              <option value="Other Critical Emergency">Other Critical Emergency</option>
+            </select>
+          </label>
+          <label class="form-field">Estimated arrival (mins)<input name="etaMinutes" type="number" min="1" max="240" value="15" /></label>
+        </div>
+        <label class="form-field">Pickup location / landmark<input name="pickupLocation" maxlength="255" placeholder="e.g. Sector 12 Chowk, near Metro Gate 2" /></label>
+        <label class="check-field"><input name="needsAmbulance" type="checkbox" checked /><span>Dispatch hospital ambulance immediately</span></label>
+        <label class="form-field">Patient condition / notes (optional)<textarea name="notes" rows="2" maxlength="500" placeholder="Consciousness, bleeding, oxygen support needed..."></textarea></label>
+        <div class="modal-actions">
+          <button class="button button-quiet" type="button" id="emergencySosCancelBtn">Cancel</button>
+          <button class="button button-sos" id="emergencySosSubmitBtn" type="submit">Send SOS Alert Now</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <nav class="mobile-bottom-nav" id="patientMobileNav" aria-label="Patient mobile navigation">
+    <a href="#patientPortalHeading" class="mobile-nav-item active" data-patient-mobile="directory">Hospitals</a>
+    <button type="button" class="mobile-nav-item" data-patient-mobile="sos">SOS</button>
+    <a href="#publicBookingPanel" class="mobile-nav-item" data-patient-mobile="book">Book OPD</a>
+    <button type="button" class="mobile-nav-item" data-patient-mobile="visits">My Visits</button>
+    <button type="button" class="mobile-nav-item" data-patient-mobile="records">Records</button>
+  </nav>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>

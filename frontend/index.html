@@ -8,8 +8,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <title>ArogyaDesk | Patient &amp; Hospital Staff Portal</title>
-  <link rel="stylesheet" href="style.css?v=founder-only-hosp-20261209" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <title>ArogyaDesk | All-India Healthcare, OPD &amp; Hospital Network</title>
+  <link rel="stylesheet" href="style.css?v=razorpay-20261210" />
 </head>
 <body data-portal="gateway">
   <main class="auth-screen gateway-screen" aria-labelledby="gatewayTitle">
@@ -28,9 +29,19 @@
 
     <section class="gateway-wrap">
       <div class="gateway-header">
-        <span class="eyebrow">SELECT YOUR PORTAL</span>
+        <span class="eyebrow">ALL-INDIA HEALTHCARE NETWORK · PWA MOBILE APP</span>
         <h1 id="gatewayTitle">Separate Portals for Patients &amp; Hospital Staff</h1>
-        <p class="auth-intro">Choose the portal meant for your role. Patients and Hospital Staff run on separate dedicated pages so hospital clinical data stays strictly private.</p>
+        <p class="auth-intro">All-India Government &amp; Private hospital directory, smart digital tokens &amp; OPD queue, 24x7 Emergency SOS &amp; ICU availability, consent-based digital health records, and role dashboards.</p>
+        <div class="pwa-install-banner" id="pwaGatewayBanner">
+          <div>
+            <strong>ArogyaDesk Mobile App (Android &amp; iOS Web App)</strong>
+            <span>Install directly on Android Chrome ("Install App") or iPhone Safari ("Share → Add to Home Screen") for instant Emergency SOS and OPD queue updates.</span>
+          </div>
+          <div class="pwa-install-actions">
+            <button type="button" class="button button-primary" id="pwaGatewayInstallBtn" hidden>Install App</button>
+            <a class="button button-quiet" href="/patient#sos">Emergency SOS</a>
+          </div>
+        </div>
       </div>
 
       <div class="gateway-grid">
@@ -41,10 +52,10 @@
             <p>For patients looking up Government &amp; Private hospitals (KGMU, BHU, District Hospital, Metro Multi-Specialty) and booking OPD or emergency visits.</p>
           </div>
           <ul class="gateway-list">
-            <li>Browse registered hospitals and compare OPD fees</li>
-            <li>View active consulting doctors and schedules</li>
-            <li>Book appointments with or without patient login</li>
-            <li>Manage bookings and print appointment slips</li>
+            <li>Filter India-wide Govt &amp; Private hospitals by State, District &amp; Verification</li>
+            <li>Compare hospital OPD fees, facilities, live beds &amp; ICU capacity</li>
+            <li>Live Doctor Queue, Digital Token (OPD-01 / EMG-01) &amp; Auto-Refund on Cancel</li>
+            <li>24x7 Emergency SOS Dispatch &amp; Patient-Consented Digital Health Records</li>
           </ul>
           <a class="button button-primary auth-submit gateway-cta" href="/patient">Open Patient Portal</a>
         </article>
@@ -56,10 +67,10 @@
             <p>Dedicated hospital desk for verified Doctors, Coordinators, and Main Founders. Protected by each hospital's secret Staff PIN.</p>
           </div>
           <ul class="gateway-list">
-            <li>Hospital-isolated patients, OPD queues, and billing</li>
-            <li>Only staff with the Hospital Staff PIN can log in</li>
-            <li>Main Founder can add/revoke doctors &amp; rotate PIN</li>
-            <li>Departed doctors are locked out while old records remain safe</li>
+            <li>Dedicated Hospital, Doctor &amp; Central Network Admin dashboards</li>
+            <li>Live OPD Token Calling, ICU/Bed Availability &amp; Incoming SOS Monitor</li>
+            <li>Digital Prescriptions, Lab Reports &amp; Patient Consent Code Redemption</li>
+            <li>Staff PIN access, departed-doctor lock &amp; Main Founder governance</li>
           </ul>
           <div class="modal-actions" style="margin-top:0">
             <a class="button button-primary auth-submit gateway-cta" href="/staff">Open Hospital Staff Portal</a>
@@ -74,5 +85,26 @@
       </footer>
     </section>
   </main>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+    }
+    (function () {
+      let deferredPrompt = null;
+      const btn = document.getElementById('pwaGatewayInstallBtn');
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredPrompt = e;
+        if (btn) btn.hidden = false;
+      });
+      btn?.addEventListener('click', async () => {
+        if (!deferredPrompt) return;
+        deferredPrompt.prompt();
+        await deferredPrompt.userChoice;
+        deferredPrompt = null;
+        btn.hidden = true;
+      });
+    })();
+  </script>
 </body>
 </html>

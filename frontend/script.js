@@ -73,6 +73,18 @@ let hospitalsLoading = true;
 let hospitalsError = '';
 let selectedHospitalDirectoryFilter = 'all';
 
+let emergencyAlerts = [];
+let emergencyAlertsLoading = true;
+let emergencyAlertsError = '';
+let medicalRecords = [];
+let medicalRecordsLoading = true;
+let medicalRecordsError = '';
+let centralNetworkData = null;
+let centralNetworkLoading = false;
+let centralNetworkError = '';
+let publicCompareIds = [];
+let publicQueueSummary = null;
+
 let appointments = [];
 let appointmentsLoading = true;
 let appointmentsError = '';
@@ -265,22 +277,33 @@ function departmentBadgeCode(name, icon) {
   return (words.length > 1 ? `${words[0][0] || ''}${words[1][0] || ''}` : String(name || 'DP').slice(0, 2)).toUpperCase();
 }
 
+function queueStatusBadge(status) {
+  const text = status || 'Waiting';
+  const cls = text === 'Completed' ? 'confirmed' : text === 'In Progress' ? 'pending' : text === 'Cancelled' ? 'cancelled' : 'pending';
+  return `<span class="status ${cls}">${safe(text)}</span>`;
+}
+
 function appointmentRows(items) {
   if (!items.length) {
     const emptyMessage = searchTerm.trim() ? 'No appointments match your search.' : 'No appointments found yet.';
     const message = appointmentsLoading ? 'Loading appointments...' : appointmentsError || emptyMessage;
-    return `<tr><td colspan="7"><div class="empty-state">${safe(message)}</div></td></tr>`;
+    return `<tr><td colspan="8"><div class="empty-state">${safe(message)}</div></td></tr>`;
   }
-  return items.map((item) => `<tr>
+  return items.map((item) => {
+    const tokenText = item.tokenDisplay || (item.tokenNumber ? `OPD-${String(item.tokenNumber).padStart(2, '0')}` : '—');
+    const isEmg = item.appointmentType === 'emergency';
+    return `<tr>
     <td>${personCell(item.patient, item.id, item.initials || initialsFor(item.patient), item.color || 'mint')}</td>
-    <td>${safe(item.doctor)}${item.appointmentType === 'emergency' ? '<span class="tag-emergency">Emergency</span>' : ''}</td><td>${safe(item.department)}</td><td>${formatDate(item.date)}</td><td>${formatTime(item.time)}</td><td>${statusBadge(item.status)}</td>
+    <td><span class="token-pill${isEmg ? ' token-pill-emergency' : ''}">${safe(tokenText)}</span><br><small style="color:var(--muted)">${safe(item.queueStatus || 'Waiting')}</small></td>
+    <td>${safe(item.doctor)}${isEmg ? '<span class="tag-emergency">Emergency</span>' : ''}</td><td>${safe(item.department)}</td><td>${formatDate(item.date)}</td><td>${formatTime(item.time)}</td><td>${statusBadge(item.status)}</td>
     <td><button class="text-button" data-action="appointment-details" data-name="${safe(item.id)}" aria-label="Appointment details for ${safe(item.patient)}">Details</button></td>
-  </tr>`).join('');
+  </tr>`;
+  }).join('');
 }
 
 function appointmentsTable(items, compact = false) {
   const visible = compact ? items.slice(0, 5) : items;
-  return `<div class="table-wrap"><table><thead><tr><th>Patient</th><th>Doctor</th><th>Department</th><th>Date</th><th>Time</th><th>Status</th><th>Action</th></tr></thead><tbody>${appointmentRows(visible)}</tbody></table></div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>Patient</th><th>Token</th><th>Doctor</th><th>Department</th><th>Date</th><th>Time</th><th>Status</th><th>Action</th></tr></thead><tbody>${appointmentRows(visible)}</tbody></table></div>`;
 }
 
 function dashboardView() {
@@ -313,7 +336,19 @@ function dashboardView() {
   const pinWarningBanner = adminProfile?.isFounder && !adminProfile?.pinConfigured
     ? `<div class="pin-warning-banner" role="alert"><div><strong>Hospital Staff PIN not configured yet</strong><p>Set a secret Staff PIN so only authorized doctors and staff of ${safe(hospitalLabel)} can access staff tools.</p></div><button class="button button-primary" type="button" data-page="settings">Set Staff PIN in Settings</button></div>`
     : '';
-  return `<div class="welcome-row"><div><h2>Welcome, Admin</h2><p>Here’s what’s happening at <strong>${safe(hospitalLabel)}</strong> today · ${formatDate(todayISO)}</p></div><button class="button button-primary" data-action="new-appointment"><span>+</span> New appointment</button></div>
+  const openAlertsCount = emergencyAlerts.filter((a) => !['Admitted', 'Closed'].includes(a.status)).length;
+  const roleLabel = adminProfile?.isCentralAdmin
+    ? 'Central Admin Dashboard · All-India Network Governance'
+    : adminProfile?.isFounder
+      ? 'Hospital Founder Dashboard · Full Facility & Staff Control'
+      : adminProfile?.role === 'Doctor'
+        ? 'Doctor Dashboard · Live Queue & Patient Consultations'
+        : 'Hospital Staff Dashboard · OPD & Bed Desk';
+  const alertStrip = openAlertsCount > 0
+    ? `<div class="pin-warning-banner" role="alert"><div><strong>${openAlertsCount} Active Emergency SOS Alert(s)</strong><p>Incoming emergency patients need ER bed readiness or ambulance dispatch confirmation.</p></div><button class="button button-sos" type="button" data-page="emergency">Open Emergency &amp; ICU Desk</button></div>`
+    : '';
+  return `<div class="welcome-row"><div><span class="eyebrow" style="margin-bottom:4px;display:inline-block">${safe(roleLabel)}</span><h2>Welcome, Admin</h2><p>Here’s what’s happening at <strong>${safe(hospitalLabel)}</strong> today · ${formatDate(todayISO)}</p></div><div class="section-actions">${adminProfile?.isCentralAdmin ? '<button class="button button-quiet" type="button" data-page="central">Central Network</button>' : ''}<button class="button button-quiet" type="button" data-page="queue">Live OPD Queue</button><button class="button button-primary" data-action="new-appointment"><span>+</span> New appointment</button></div></div>
+    ${alertStrip}
     ${pinWarningBanner}
     <div class="stat-grid">
       <article class="stat-card"><div class="stat-top">Total patients <span class="stat-icon teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span></div><div class="stat-value">${patientsLoading ? '—' : patientsError ? 'Unavailable' : patients.length.toLocaleString('en-IN')}</div><div class="stat-note">${patientsError ? safe(patientsError) : 'Registered records'}</div></article>
@@ -398,6 +433,147 @@ function billingView() {
         ? filtered.map((bill) => `<tr><td>${safe(bill.id)}</td><td>${safe(bill.patient)}</td><td>${safe(bill.service)}</td><td><strong>${formatCurrency(bill.amount)}</strong></td><td>${statusBadge(bill.status)}</td><td><button class="text-button" data-action="invoice-view" data-name="${safe(bill.id)}">View</button></td></tr>`).join('')
         : '<tr><td colspan="6"><div class="empty-state">No invoices match your search.</div></td></tr>';
   return `<div class="section-toolbar"><div><h2>Billing</h2><p>Review patient invoices and payment status.</p></div><button class="button button-primary" data-action="new-invoice"><span>+</span> Create invoice</button></div><section class="panel table-panel"><div class="panel-header"><div><h3>Invoices</h3><p>${invoices.length} billing records</p></div><label class="table-search"><span>Search</span><input class="page-search" type="search" placeholder="Search invoices" value="${safe(searchTerm)}" aria-label="Search invoices" /></label></div><div class="table-wrap"><table><thead><tr><th>Invoice</th><th>Patient</th><th>Service</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
+function queueView() {
+  const activeQueue = appointments.filter((item) => item.status !== 'Cancelled' && item.queueStatus !== 'Cancelled');
+  const waitingCount = activeQueue.filter((item) => (item.queueStatus || 'Waiting') === 'Waiting').length;
+  const inProgressCount = activeQueue.filter((item) => item.queueStatus === 'In Progress').length;
+  const completedCount = activeQueue.filter((item) => item.queueStatus === 'Completed').length;
+  const rows = appointmentsLoading
+    ? '<tr><td colspan="7"><div class="empty-state">Loading OPD queue...</div></td></tr>'
+    : activeQueue.length
+      ? activeQueue.map((item) => {
+        const qStatus = item.queueStatus || 'Waiting';
+        const isEmg = item.appointmentType === 'emergency';
+        const tokenText = item.tokenDisplay || (item.tokenNumber ? `${isEmg ? 'EMG' : 'OPD'}-${String(item.tokenNumber).padStart(2, '0')}` : '—');
+        const nextBtns = [
+          qStatus === 'Waiting' ? `<button type="button" class="button button-primary btn-sm" data-action="queue-status" data-code="${safe(item.id)}" data-queue-status="In Progress">Call Next</button>` : '',
+          qStatus !== 'Completed' ? `<button type="button" class="button button-quiet btn-sm" data-action="queue-status" data-code="${safe(item.id)}" data-queue-status="Completed">Complete</button>` : '',
+          qStatus !== 'Completed' ? `<button type="button" class="text-button" data-action="queue-status" data-code="${safe(item.id)}" data-queue-status="Cancelled">Cancel</button>` : ''
+        ].filter(Boolean).join(' ');
+        return `<tr>
+          <td><span class="token-pill${isEmg ? ' token-pill-emergency' : ''}">${safe(tokenText)}</span></td>
+          <td><strong>${safe(item.patient)}</strong><br><small style="color:var(--muted)">${safe(item.id)}</small></td>
+          <td>${safe(item.doctor)}<br><small style="color:var(--muted)">${safe(item.department)}</small></td>
+          <td>${formatDate(item.date)} · ${formatTime(item.time)}</td>
+          <td>${queueStatusBadge(qStatus)}</td>
+          <td>${item.paymentStatus === 'Paid' ? '<span class="payment-pill payment-pill-paid">Paid</span>' : item.paymentStatus === 'Refunded' ? '<span class="payment-pill payment-pill-refunded">Refunded</span>' : safe(item.paymentStatus || 'Unpaid')}</td>
+          <td>${nextBtns || '<span style="color:var(--muted)">Done</span>'}</td>
+        </tr>`;
+      }).join('')
+      : '<tr><td colspan="7"><div class="empty-state">No active queue tokens yet.</div></td></tr>';
+  return `<div class="section-toolbar"><div><h2>Smart OPD Queue &amp; Digital Tokens</h2><p>Manage real-time waiting order, start doctor consultations, or cancel with automatic refund.</p></div><button class="button button-primary" data-action="new-appointment"><span>+</span> Issue Token</button></div>
+    <div class="stat-grid">
+      <article class="stat-card"><div class="stat-top">Waiting in Queue</div><div class="stat-value">${waitingCount}</div><div class="stat-note">Active OPD/Emergency tokens</div></article>
+      <article class="stat-card"><div class="stat-top">In Consultation</div><div class="stat-value">${inProgressCount}</div><div class="stat-note">Currently with doctor</div></article>
+      <article class="stat-card"><div class="stat-top">Completed Visits</div><div class="stat-value">${completedCount}</div><div class="stat-note">Consultations finished</div></article>
+      <article class="stat-card"><div class="stat-top">Refunded Cancellations</div><div class="stat-value">${appointments.filter((a) => a.paymentStatus === 'Refunded').length}</div><div class="stat-note">Auto-refunded paid bookings</div></article>
+    </div>
+    <section class="panel table-panel"><div class="panel-header"><div><h3>Digital Token Board</h3><p>${activeQueue.length} active visit tokens</p></div></div><div class="table-wrap"><table><thead><tr><th>Token</th><th>Patient</th><th>Doctor</th><th>Slot</th><th>Queue</th><th>Fee Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
+function emergencyView() {
+  const currentHosp = hospitalsList.find((h) => h.isCurrent || Number(h.id) === Number(adminProfile?.hospitalId)) || {};
+  const canEditBeds = adminProfile?.isFounder || adminProfile?.role === 'Administrator' || adminProfile?.role === 'Staff';
+  const rows = emergencyAlertsLoading
+    ? '<tr><td colspan="7"><div class="empty-state">Loading emergency alerts...</div></td></tr>'
+    : emergencyAlertsError
+      ? `<tr><td colspan="7"><div class="empty-state">${safe(emergencyAlertsError)}</div></td></tr>`
+      : emergencyAlerts.length
+        ? emergencyAlerts.map((alert) => {
+          const actions = [
+            alert.status === 'Reported' && alert.needsAmbulance ? `<button type="button" class="button button-primary btn-sm" data-action="emergency-status" data-code="${safe(alert.id)}" data-status="Ambulance Dispatched">Dispatch Ambulance</button>` : '',
+            ['Reported', 'Ambulance Dispatched'].includes(alert.status) ? `<button type="button" class="button button-quiet btn-sm" data-action="emergency-status" data-code="${safe(alert.id)}" data-status="Preparing ER">Prepare ER</button>` : '',
+            alert.status !== 'Admitted' && alert.status !== 'Closed' ? `<button type="button" class="button button-quiet btn-sm" data-action="emergency-status" data-code="${safe(alert.id)}" data-status="Admitted">Mark Admitted</button>` : ''
+          ].filter(Boolean).join(' ');
+          return `<tr>
+            <td><strong>${safe(alert.id)}</strong><br><small style="color:var(--muted)">${alert.etaMinutes ? `ETA ~${alert.etaMinutes}m` : 'Immediate'}</small></td>
+            <td><strong>${safe(alert.patientName)}</strong><br><small>${safe(alert.patientPhone)}</small></td>
+            <td><span class="tag-emergency" style="margin-left:0">${safe(alert.emergencyType)}</span>${alert.notes ? `<br><small>${safe(alert.notes)}</small>` : ''}</td>
+            <td>${safe(alert.pickupLocation || 'Direct Arrival')}${alert.needsAmbulance ? '<br><small style="color:#b42318">Ambulance requested</small>' : ''}</td>
+            <td>${statusBadge(alert.status)}${alert.assignedAmbulance ? `<br><small>${safe(alert.assignedAmbulance)}</small>` : ''}</td>
+            <td>${actions || '<span style="color:var(--muted)">Resolved</span>'}</td>
+          </tr>`;
+        }).join('')
+        : '<tr><td colspan="6"><div class="empty-state">No emergency SOS alerts received for this hospital yet.</div></td></tr>';
+
+  return `<div class="section-toolbar"><div><h2>Emergency Care, ICU &amp; Bed Availability</h2><p>Update live bed/ICU vacancies visible to India-wide patients and coordinate incoming Emergency SOS arrivals.</p></div></div>
+    <section class="panel" style="padding:18px;margin-bottom:18px">
+      <div class="panel-header" style="padding:0 0 12px 0"><div><h3>Live Hospital Capacity &amp; Ambulances</h3><p>Updated live on the Patient Directory and Emergency SOS Finder</p></div></div>
+      <form id="liveBedsForm">
+        <div class="bed-editor-grid">
+          <label class="form-field">Total Beds<input name="totalBeds" type="number" min="0" value="${safe(currentHosp.totalBeds ?? 100)}" ${canEditBeds ? '' : 'readonly'} /></label>
+          <label class="form-field">Available Beds<input name="availableBeds" type="number" min="0" value="${safe(currentHosp.availableBeds ?? currentHosp.totalBeds ?? 25)}" ${canEditBeds ? '' : 'readonly'} /></label>
+          <label class="form-field">Total ICU Beds<input name="icuBeds" type="number" min="0" value="${safe(currentHosp.icuBeds ?? 15)}" ${canEditBeds ? '' : 'readonly'} /></label>
+          <label class="form-field">Available ICU Beds<input name="availableIcuBeds" type="number" min="0" value="${safe(currentHosp.availableIcuBeds ?? currentHosp.icuBeds ?? 6)}" ${canEditBeds ? '' : 'readonly'} /></label>
+          <label class="form-field">Active Ambulances<input name="ambulanceCount" type="number" min="0" value="${safe(currentHosp.ambulanceCount ?? 2)}" ${canEditBeds ? '' : 'readonly'} /></label>
+        </div>
+        ${canEditBeds ? '<div class="modal-actions"><button type="submit" class="button button-primary">Publish Live Bed Status</button></div>' : ''}
+      </form>
+    </section>
+    <section class="panel table-panel"><div class="panel-header"><div><h3>Incoming Emergency SOS &amp; Ambulance Alerts</h3><p>${emergencyAlerts.length} alerts routed to ${safe(adminProfile?.hospitalName || 'your hospital')}</p></div></div><div class="table-wrap"><table><thead><tr><th>Alert ID</th><th>Patient</th><th>Emergency</th><th>Location / Dispatch</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
+function recordsView() {
+  const rows = medicalRecordsLoading
+    ? '<tr><td colspan="6"><div class="empty-state">Loading digital health records...</div></td></tr>'
+    : medicalRecordsError
+      ? `<tr><td colspan="6"><div class="empty-state">${safe(medicalRecordsError)}</div></td></tr>`
+      : medicalRecords.length
+        ? medicalRecords.map((rec) => `<tr>
+          <td><strong>${safe(rec.id)}</strong>${rec.isShared ? '<br><span class="verification-badge verification-verified">Consented Share</span>' : ''}</td>
+          <td><strong>${safe(rec.patientName)}</strong><br><small>${safe(rec.patientPhone)}</small></td>
+          <td><span class="tag-opd" style="margin-left:0">${safe(rec.recordType)}</span><br><strong>${safe(rec.title)}</strong></td>
+          <td>${safe(rec.diagnosis || '—')}${rec.medications ? `<br><small>Rx: ${safe(rec.medications)}</small>` : ''}</td>
+          <td>${safe(rec.doctorName || '—')}<br><small style="color:var(--muted)">${safe(rec.hospitalName || adminProfile?.hospitalName || '')}</small></td>
+          <td>${safe(rec.labResults || rec.notes || '—')}</td>
+        </tr>`).join('')
+        : '<tr><td colspan="6"><div class="empty-state">No digital health records saved yet. Create a prescription/lab report or redeem a patient consent code.</div></td></tr>';
+  return `<div class="section-toolbar"><div><h2>Digital Health Records &amp; Consent Sharing</h2><p>Hospital records stay strictly inside <strong>${safe(adminProfile?.hospitalName || 'your hospital')}</strong> unless a patient shares their consent code.</p></div><button class="button button-primary" type="button" data-action="add-medical-record"><span>+</span> New Prescription / Report</button></div>
+    <section class="panel" style="padding:16px;margin-bottom:16px">
+      <form id="redeemShareForm" style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px">
+        <label class="form-field" style="flex:1;min-width:220px;margin:0">Redeem Patient Consent Code<input name="shareCode" required placeholder="e.g. SHR-A1B2C3D4" /></label>
+        <button class="button button-primary" type="submit">Access Consented Record</button>
+      </form>
+    </section>
+    <section class="panel table-panel"><div class="panel-header"><div><h3>Clinical Vault</h3><p>${medicalRecords.length} accessible record(s)</p></div></div><div class="table-wrap"><table><thead><tr><th>Record</th><th>Patient</th><th>Type &amp; Title</th><th>Diagnosis &amp; Rx</th><th>Doctor / Origin</th><th>Lab Results &amp; Notes</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
+function centralView() {
+  if (!adminProfile?.isCentralAdmin) {
+    return '<div class="panel empty-state">Restricted to Central Network Administrators.</div>';
+  }
+  const s = centralNetworkData?.summary || {};
+  const list = centralNetworkData?.hospitals || hospitalsList || [];
+  const rows = centralNetworkLoading
+    ? '<tr><td colspan="7"><div class="empty-state">Loading India-wide network...</div></td></tr>'
+    : centralNetworkError
+      ? `<tr><td colspan="7"><div class="empty-state">${safe(centralNetworkError)}</div></td></tr>`
+      : list.map((h) => {
+        const badgeCls = h.verificationStatus === 'Verified' ? 'verification-verified' : h.verificationStatus === 'Suspended' ? 'verification-suspended' : 'verification-pending';
+        return `<tr>
+          <td><strong>${safe(h.name)}</strong><br><small>${safe(h.founderName || 'No Founder')}</small></td>
+          <td><span class="${h.hospitalType === 'government' ? 'tag-gov' : 'tag-private'}">${h.hospitalType === 'government' ? 'Govt' : 'Private'}</span></td>
+          <td>${safe([h.district, h.city, h.state].filter(Boolean).join(', ') || '—')}</td>
+          <td>Beds: <strong>${safe(h.availableBeds ?? h.totalBeds ?? '—')}</strong>/${safe(h.totalBeds ?? '—')}<br><small>ICU: ${safe(h.availableIcuBeds ?? h.icuBeds ?? '—')}/${safe(h.icuBeds ?? '—')}</small></td>
+          <td>${safe(h.doctorCount ?? 0)} doctors · ${safe(h.appointmentCount ?? 0)} appts</td>
+          <td><span class="verification-badge ${badgeCls}">${safe(h.verificationStatus || 'Pending')}</span></td>
+          <td>
+            <button type="button" class="button button-primary btn-sm" data-action="verify-hospital" data-id="${h.id}" data-status="Verified">Verify</button>
+            <button type="button" class="button button-quiet btn-sm" data-action="verify-hospital" data-id="${h.id}" data-status="Pending">Pending</button>
+            <button type="button" class="text-button" data-action="verify-hospital" data-id="${h.id}" data-status="Suspended">Suspend</button>
+          </td>
+        </tr>`;
+      }).join('');
+  return `<div class="section-toolbar"><div><h2>Central Network Admin Dashboard</h2><p>All-India hospital verification, pan-state bed capacity, and network oversight.</p></div></div>
+    <div class="stat-grid">
+      <article class="stat-card"><div class="stat-top">Total Hospitals</div><div class="stat-value">${safe(s.totalHospitals ?? list.length)}</div><div class="stat-note">${safe(s.verifiedHospitals ?? 0)} verified · ${safe(s.pendingHospitals ?? 0)} pending</div></article>
+      <article class="stat-card"><div class="stat-top">Govt vs Private</div><div class="stat-value">${safe(s.govtHospitals ?? 0)} / ${safe(s.privateHospitals ?? 0)}</div><div class="stat-note">${safe(s.statesCovered ?? 0)} states covered</div></article>
+      <article class="stat-card"><div class="stat-top">Network Available ICU</div><div class="stat-value">${safe(s.availableIcuBeds ?? 0)}</div><div class="stat-note">of ${safe(s.totalIcuBeds ?? 0)} total ICU beds</div></article>
+      <article class="stat-card"><div class="stat-top">Network Doctors</div><div class="stat-value">${safe(s.totalDoctors ?? 0)}</div><div class="stat-note">${safe(s.openEmergencyAlerts ?? 0)} active SOS alerts</div></article>
+    </div>
+    <section class="panel table-panel"><div class="panel-header"><div><h3>All-India Hospital Verification Registry</h3><p>${list.length} hospitals across states &amp; districts</p></div></div><div class="table-wrap"><table><thead><tr><th>Hospital &amp; Founder</th><th>Sector</th><th>District &amp; State</th><th>Live Capacity</th><th>Activity</th><th>Verification</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
 function hospitalsView() {
@@ -598,19 +774,26 @@ function setupPageFilters() {
 }
 
 function render() {
-  const titles = { dashboard: 'Dashboard', appointments: 'Appointments', patients: 'Patients', doctors: 'Doctors', departments: 'Departments', billing: 'Billing', hospitals: 'Hospitals', settings: 'Settings', help: 'Help & support' };
+  const titles = { dashboard: 'Dashboard', appointments: 'Appointments', queue: 'OPD Queue', emergency: 'Emergency & ICU', patients: 'Patients', doctors: 'Doctors', records: 'Health Records', departments: 'Departments', billing: 'Billing', hospitals: 'Hospitals', central: 'Central Network', settings: 'Settings', help: 'Help & support' };
   pageTitle.textContent = titles[currentPage] || 'Dashboard';
   const views = {
     dashboard: dashboardView,
     appointments: appointmentsView,
+    queue: queueView,
+    emergency: emergencyView,
     patients: patientsView,
     doctors: doctorsView,
+    records: recordsView,
     departments: departmentsView,
     billing: billingView,
     hospitals: hospitalsView,
+    central: centralView,
     settings: settingsView,
     help: helpView
   };
+  document.querySelectorAll('#staffMobileNav [data-page]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.page === currentPage);
+  });
   pageContent.innerHTML = (views[currentPage] || dashboardView)();
   setupPageFilters();
   if (currentPage === 'settings') {
@@ -760,6 +943,52 @@ async function loadInvoices() {
     invoicesError = error.message;
   } finally {
     invoicesLoading = false;
+    render();
+  }
+}
+
+async function loadEmergencyAlerts() {
+  try {
+    emergencyAlerts = await apiRequest('emergency-alerts');
+    emergencyAlertsError = '';
+  } catch (error) {
+    emergencyAlerts = [];
+    emergencyAlertsError = error.message;
+  } finally {
+    emergencyAlertsLoading = false;
+    const badge = document.getElementById('navEmergencyCount');
+    if (badge) {
+      const openCount = emergencyAlerts.filter((a) => !['Admitted', 'Closed'].includes(a.status)).length;
+      badge.textContent = String(openCount);
+      badge.hidden = openCount === 0;
+    }
+    render();
+  }
+}
+
+async function loadMedicalRecords() {
+  try {
+    medicalRecords = await apiRequest('medical-records');
+    medicalRecordsError = '';
+  } catch (error) {
+    medicalRecords = [];
+    medicalRecordsError = error.message;
+  } finally {
+    medicalRecordsLoading = false;
+    render();
+  }
+}
+
+async function loadCentralNetwork() {
+  if (!adminProfile?.isCentralAdmin) return;
+  centralNetworkLoading = true;
+  try {
+    centralNetworkData = await apiRequest('central/network');
+    centralNetworkError = '';
+  } catch (error) {
+    centralNetworkError = error.message;
+  } finally {
+    centralNetworkLoading = false;
     render();
   }
 }
@@ -966,6 +1195,26 @@ function openDataModal(type, record = null) {
           <label class="form-field">Hospital highlights for patients<textarea name="about" rows="2" maxlength="1000" placeholder="Specialties and care highlights...">${safe(record?.about || '')}</textarea></label>`;
       })()
     },
+    medicalRecord: {
+      eyebrow: 'DIGITAL HEALTH RECORD',
+      title: 'Add Prescription / Lab Report',
+      intro: 'Records are stored strictly inside your hospital unless shared via patient consent code.',
+      submit: 'Save health record',
+      fields: `<label class="form-field">Existing Patient (optional)<select name="patientId"><option value="">Walk-in / enter below</option>${patients.map((p) => `<option value="${p.id}" data-pname="${safe(p.name)}" data-pphone="${safe(p.phone || '')}">${safe(p.name)} (#${p.id})</option>`).join('')}</select></label>
+        <div class="form-row">
+          <label class="form-field">Patient name<input name="patientName" required maxlength="150" placeholder="e.g. Aanya Sharma" /></label>
+          <label class="form-field">Patient phone (links to Patient Vault)<input name="patientPhone" required maxlength="20" placeholder="9876543210" /></label>
+        </div>
+        <div class="form-row">
+          <label class="form-field">Record type<select name="recordType" required><option value="Prescription">Digital Prescription</option><option value="Lab Report">Lab Report</option><option value="Medical History">Medical History / Discharge Summary</option></select></label>
+          <label class="form-field">Consulting Doctor<input name="doctorName" maxlength="120" value="${safe(adminProfile?.role === 'Doctor' ? adminProfile.name : (doctors[0]?.name || ''))}" placeholder="e.g. Dr. Aditi Rao" /></label>
+        </div>
+        <label class="form-field">Title<input name="title" required maxlength="180" placeholder="e.g. Cardiology Follow-up & ECG Report" /></label>
+        <label class="form-field">Diagnosis / clinical findings<textarea name="diagnosis" rows="2" maxlength="5000" placeholder="Key diagnosis or clinical observation..."></textarea></label>
+        <label class="form-field">Prescribed medications (Rx)<textarea name="medications" rows="2" maxlength="5000" placeholder="Tablet / dosage / duration..."></textarea></label>
+        <label class="form-field">Lab results summary<textarea name="labResults" rows="2" maxlength="5000" placeholder="CBC, Lipid Profile, HbA1c, X-Ray notes..."></textarea></label>
+        <label class="form-field">Doctor advice / follow-up notes<textarea name="notes" rows="2" maxlength="2000" placeholder="Follow up in 14 days..."></textarea></label>`
+    },
     founder: {
       eyebrow: 'MAIN FOUNDER',
       title: 'Assign Main Founder',
@@ -1145,16 +1394,19 @@ function openDetailModal(type, name) {
     const feeLabel = feeNum === 0 ? 'Free' : formatCurrency(feeNum);
     const payLabel = record.paymentStatus === 'Paid'
       ? `Paid (${record.paymentMethod || 'Online'})${record.paymentReference ? ` · ${record.paymentReference}` : ''}`
-      : record.paymentStatus === 'Waived'
-        ? 'Free / Waived'
-        : 'Unpaid (Pay at Desk)';
+      : record.paymentStatus === 'Refunded'
+        ? `Refunded${record.refundReference ? ` · ${record.refundReference}` : ''}`
+        : record.paymentStatus === 'Waived'
+          ? 'Free / Waived'
+          : 'Unpaid (Pay at Desk)';
+    const tokenText = record.tokenDisplay || (record.tokenNumber ? `OPD-${String(record.tokenNumber).padStart(2, '0')}` : '—');
     detailModalContent.innerHTML = `<div class="detail-grid">
       <div class="detail-stat"><span>Patient</span><strong>${safe(record.patient)}</strong></div>
+      <div class="detail-stat"><span>Digital Token</span><strong>${safe(tokenText)} (${safe(record.queueStatus || 'Waiting')})</strong></div>
       <div class="detail-stat"><span>Status</span><strong>${safe(record.status)}</strong></div>
       <div class="detail-stat"><span>Doctor</span><strong>${safe(record.doctor)}</strong></div>
       <div class="detail-stat"><span>Department</span><strong>${safe(record.department)}</strong></div>
-      <div class="detail-stat"><span>Date</span><strong>${formatDate(record.date)}</strong></div>
-      <div class="detail-stat"><span>Time</span><strong>${formatTime(record.time)}</strong></div>
+      <div class="detail-stat"><span>Date &amp; Time</span><strong>${formatDate(record.date)} · ${formatTime(record.time)}</strong></div>
       <div class="detail-stat"><span>Doctor Fee</span><strong>${safe(feeLabel)}</strong></div>
       <div class="detail-stat"><span>Fee Payment</span><strong>${safe(payLabel)}</strong></div>
     </div>${appointmentActions}`;
@@ -1343,9 +1595,17 @@ function writeLocalObject(key, value) {
 
 function applyProfile() {
   const name = adminProfile.name || 'Admin User';
-  const role = adminProfile.role || 'Administrator';
+  const role = adminProfile.isCentralAdmin
+    ? 'Central Network Admin'
+    : adminProfile.isFounder
+      ? 'Main Founder · Hospital Dashboard'
+      : adminProfile.role === 'Doctor'
+        ? 'Doctor Dashboard'
+        : (adminProfile.role || 'Hospital Staff');
   const hospitalEyebrow = document.getElementById('hospitalEyebrow');
   if (hospitalEyebrow) hospitalEyebrow.textContent = (adminProfile.hospitalName || 'Metro Multi-Specialty Hospital').toUpperCase();
+  const centralNavLink = document.getElementById('centralNavLink');
+  if (centralNavLink) centralNavLink.hidden = !adminProfile.isCentralAdmin;
   document.querySelectorAll('.profile-copy strong, .top-profile strong').forEach((element) => { element.textContent = name; });
   document.querySelectorAll('.profile-copy small, .top-profile small').forEach((element) => { element.textContent = role; });
   document.querySelectorAll('.avatar-admin').forEach((element) => { element.textContent = initialsFor(name); });
@@ -1664,6 +1924,9 @@ function enterApplication(admin) {
   loadDepartments();
   loadInvoices();
   loadHospitals();
+  loadEmergencyAlerts();
+  loadMedicalRecords();
+  if (adminProfile?.isCentralAdmin) loadCentralNetwork();
   if (new URLSearchParams(window.location.search).get('register') === 'hospital' && adminProfile?.isFounder) {
     currentPage = 'hospitals';
     render();
@@ -1828,6 +2091,64 @@ document.addEventListener('click', (event) => {
   if (action === 'add-doctor') { openDataModal('doctor'); return; }
   if (action === 'add-department') { openDataModal('department'); return; }
   if (action === 'add-hospital') { openDataModal('hospital'); return; }
+  if (action === 'add-medical-record') { openDataModal('medicalRecord'); return; }
+  if (action === 'queue-status') {
+    const code = actionElement.dataset.code;
+    const queueStatus = actionElement.dataset.queueStatus;
+    if (queueStatus === 'Cancelled' && !window.confirm(`Cancel appointment ${code}?`)) return;
+    actionElement.disabled = true;
+    apiRequest(`appointments/${encodeURIComponent(code)}/queue`, {
+      method: 'PATCH',
+      body: JSON.stringify({ queueStatus })
+    }).then((updated) => {
+      appointments = appointments.map((a) => (a.id === updated.id ? updated : a));
+      loadInvoices();
+      render();
+      showToast(updated.paymentStatus === 'Refunded' ? `Cancelled & refunded (${updated.refundReference}).` : `Token moved to ${queueStatus}.`);
+    }).catch((err) => {
+      actionElement.disabled = false;
+      showToast(err.message);
+    });
+    return;
+  }
+  if (action === 'emergency-status') {
+    const code = actionElement.dataset.code;
+    const status = actionElement.dataset.status;
+    let assignedAmbulance = '';
+    if (status === 'Ambulance Dispatched') {
+      assignedAmbulance = window.prompt('Enter Ambulance Unit / Driver (optional):', 'ALS-AMB-01') || 'ALS-AMB-01';
+    }
+    actionElement.disabled = true;
+    apiRequest(`emergency-alerts/${encodeURIComponent(code)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, assignedAmbulance })
+    }).then((updated) => {
+      emergencyAlerts = emergencyAlerts.map((e) => (e.id === updated.id ? updated : e));
+      loadEmergencyAlerts();
+      showToast(`Emergency alert updated to ${status}.`);
+    }).catch((err) => {
+      actionElement.disabled = false;
+      showToast(err.message);
+    });
+    return;
+  }
+  if (action === 'verify-hospital') {
+    const hospId = Number(actionElement.dataset.id);
+    const status = actionElement.dataset.status;
+    actionElement.disabled = true;
+    apiRequest(`central/hospitals/${hospId}/verify`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status })
+    }).then((res) => {
+      showToast(res.message || `Hospital verification set to ${status}.`);
+      loadCentralNetwork();
+      loadHospitals();
+    }).catch((err) => {
+      actionElement.disabled = false;
+      showToast(err.message);
+    });
+    return;
+  }
   if (action === 'edit-hospital-facilities') {
     const currentHosp = hospitalsList.find((h) => h.isCurrent || Number(h.id) === Number(adminProfile?.hospitalId)) || {
       id: adminProfile?.hospitalId,
@@ -2387,7 +2708,62 @@ profileForm?.addEventListener('submit', async (event) => {
     submitButton.disabled = false;
   }
 });
+dataForm?.addEventListener('change', (event) => {
+  if (activeDataType === 'medicalRecord' && event.target.name === 'patientId') {
+    const opt = event.target.selectedOptions?.[0];
+    if (opt && opt.value) {
+      if (dataForm.elements.patientName) dataForm.elements.patientName.value = opt.dataset.pname || '';
+      if (dataForm.elements.patientPhone) dataForm.elements.patientPhone.value = opt.dataset.pphone || '';
+    }
+  }
+});
+
 pageContent?.addEventListener('submit', (event) => {
+  if (event.target.id === 'liveBedsForm') {
+    event.preventDefault();
+    const form = event.target;
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    const d = new FormData(form);
+    apiRequest('hospitals/current/beds', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        totalBeds: Number(d.get('totalBeds')),
+        availableBeds: Number(d.get('availableBeds')),
+        icuBeds: Number(d.get('icuBeds')),
+        availableIcuBeds: Number(d.get('availableIcuBeds')),
+        ambulanceCount: Number(d.get('ambulanceCount'))
+      })
+    }).then((res) => {
+      showToast(res.message || 'Live bed & ICU availability published.');
+      loadHospitals();
+    }).catch((err) => {
+      showToast(err.message);
+    }).finally(() => {
+      if (submitBtn) submitBtn.disabled = false;
+    });
+    return;
+  }
+  if (event.target.id === 'redeemShareForm') {
+    event.preventDefault();
+    const form = event.target;
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    const code = String(new FormData(form).get('shareCode') || '').trim();
+    apiRequest('medical-records/redeem-share', {
+      method: 'POST',
+      body: JSON.stringify({ shareCode: code })
+    }).then((res) => {
+      form.reset();
+      showToast(res.message || 'Consented record imported into your view.');
+      loadMedicalRecords();
+    }).catch((err) => {
+      showToast(err.message);
+    }).finally(() => {
+      if (submitBtn) submitBtn.disabled = false;
+    });
+    return;
+  }
   if (event.target.id !== 'settingsForm') return;
   event.preventDefault();
   const data = new FormData(event.target);
@@ -2584,6 +2960,20 @@ dataForm?.addEventListener('submit', async (event) => {
       phone: String(data.get('phone') || '').trim(),
       ...readFacilitiesFromForm(dataForm)
     };
+  } else if (dataType === 'medicalRecord') {
+    endpoint = 'medical-records';
+    payload = {
+      patientId: String(data.get('patientId') || '').trim() || undefined,
+      patientName: String(data.get('patientName') || '').trim(),
+      patientPhone: normalizeMobilePhone(String(data.get('patientPhone') || '').trim()),
+      recordType: String(data.get('recordType') || 'Prescription'),
+      doctorName: String(data.get('doctorName') || '').trim(),
+      title: String(data.get('title') || '').trim(),
+      diagnosis: String(data.get('diagnosis') || '').trim(),
+      medications: String(data.get('medications') || '').trim(),
+      labResults: String(data.get('labResults') || '').trim(),
+      notes: String(data.get('notes') || '').trim()
+    };
   } else if (dataType === 'founder') {
     const targetHospitalId = Number(data.get('hospitalId'));
     endpoint = `hospitals/${targetHospitalId}/founder`;
@@ -2609,11 +2999,12 @@ dataForm?.addEventListener('submit', async (event) => {
       method,
       body: JSON.stringify(payload)
     });
-    const pageForType = { doctor: 'doctors', department: 'departments', patient: 'patients', hospital: 'hospitals', editFacilities: 'hospitals', founder: 'hospitals', invoice: 'billing' };
+    const pageForType = { doctor: 'doctors', department: 'departments', patient: 'patients', medicalRecord: 'records', hospital: 'hospitals', editFacilities: 'hospitals', founder: 'hospitals', invoice: 'billing' };
     const messageForType = {
       doctor: editedRecord ? 'Doctor updated in the database.' : 'Doctor saved to the database.',
       department: editedRecord ? 'Department updated in the database.' : 'Department saved to the database.',
       patient: editedRecord ? 'Patient updated in the database.' : 'Patient saved to the database.',
+      medicalRecord: 'Digital health record saved to hospital vault.',
       hospital: saved.message || 'New hospital & facilities added to the Patient Directory.',
       editFacilities: saved.message || 'Hospital facilities updated.',
       founder: saved.message || 'Main Founder assigned to hospital.',
@@ -2622,7 +3013,11 @@ dataForm?.addEventListener('submit', async (event) => {
     const replaceOrAdd = (items) => editedRecord
       ? items.map((item) => String(item.id) === String(editedRecord.id) ? saved : item)
       : [saved, ...items];
-    if (dataType === 'doctor') {
+    if (dataType === 'medicalRecord') {
+      medicalRecords = [saved, ...medicalRecords];
+      medicalRecordsError = '';
+      medicalRecordsLoading = false;
+    } else if (dataType === 'doctor') {
       doctors = replaceOrAdd(doctors).sort((first, second) => second.patients - first.patients);
       doctorsError = '';
       doctorsLoading = false;
@@ -2727,8 +3122,6 @@ const publicFacilityFilter = document.getElementById('publicFacilityFilter');
 const publicHospitalSort = document.getElementById('publicHospitalSort');
 const publicSelectedHospitalBanner = document.getElementById('publicSelectedHospitalBanner');
 const publicFeeSummary = document.getElementById('publicFeeSummary');
-const publicPaymentField = document.getElementById('publicPaymentField');
-const publicPayerDetailField = document.getElementById('publicPayerDetailField');
 const publicBookingSubmitBtn = document.getElementById('publicBookingSubmitBtn');
 const patientPayModal = document.getElementById('patientPayModal');
 const patientPayForm = document.getElementById('patientPayForm');
@@ -2797,6 +3190,15 @@ function applyPatientSessionUI() {
   if (patientBookingsSection) {
     patientBookingsSection.hidden = !patientProfile;
   }
+  const emgSection = document.getElementById('patientEmergenciesSection');
+  if (emgSection) emgSection.hidden = !patientProfile;
+  const recSection = document.getElementById('patientRecordsSection');
+  if (recSection) recSection.hidden = !patientProfile;
+  const sosForm = document.getElementById('emergencySosForm');
+  if (patientProfile && sosForm) {
+    if (!sosForm.elements.patientName.value) sosForm.elements.patientName.value = patientProfile.name || '';
+    if (!sosForm.elements.patientPhone.value) sosForm.elements.patientPhone.value = patientProfile.phone || '';
+  }
 }
 
 async function checkPatientAuthentication() {
@@ -2807,7 +3209,11 @@ async function checkPatientAuthentication() {
     patientProfile = null;
   }
   applyPatientSessionUI();
-  if (patientProfile) loadPatientBookings();
+  if (patientProfile) {
+    loadPatientBookings();
+    loadPatientEmergencies();
+    loadPatientRecords();
+  }
 }
 
 function openBookingProofWindow(details) {
@@ -2818,12 +3224,19 @@ function openBookingProofWindow(details) {
   }
   const feeNum = Number(details.consultationFee || 0);
   const feeDisplay = feeNum === 0 ? 'Free (Govt Emergency)' : `₹${feeNum.toLocaleString('en-IN')}`;
+  const tokenText = details.tokenDisplay || (details.tokenNumber ? `OPD-${String(details.tokenNumber).padStart(2, '0')}` : '—');
   const payStatusText = details.paymentStatus === 'Paid'
     ? `Paid via ${details.paymentMethod || 'Online'}${details.paymentReference ? ` (${details.paymentReference})` : ''}`
-    : feeNum === 0
-      ? 'Waived (No Charge)'
-      : 'Unpaid (Pay at Hospital Desk)';
-  printWindow.document.write(`<html><head><title>Appointment & Fee Receipt</title><style>body{font-family:Arial,sans-serif;padding:40px;color:#172b4d}h1{color:#0f766e}.proof{border:2px solid #0f766e;border-radius:6px;padding:24px}.row{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:10px 0}.fee{font-size:18px;font-weight:bold}.paid{color:#0f6b4f;font-weight:bold}@media print{button{display:none}}</style></head><body><h1>ArogyaDesk Appointment &amp; Fee Receipt</h1><div class="proof"><div class="row"><span>Reference</span><strong>${safe(details.id)}</strong></div><div class="row"><span>Hospital</span><strong>${safe(details.hospitalName || 'Selected hospital')}</strong></div><div class="row"><span>Patient</span><strong>${safe(details.patient)}</strong></div><div class="row"><span>Service</span><strong>${safe(details.appointmentType === 'emergency' ? 'Emergency care' : 'Scheduled OPD appointment')}</strong></div><div class="row"><span>Doctor</span><strong>${safe(details.doctor)}</strong></div><div class="row"><span>Department</span><strong>${safe(details.department)}</strong></div><div class="row"><span>Date & Time</span><strong>${safe(formatDate(details.date))} · ${safe(formatTime(details.time))}</strong></div><div class="row"><span>Booking status</span><strong>${safe(details.status)}</strong></div><div class="row"><span>Doctor consultation fee</span><span class="fee">${safe(feeDisplay)}</span></div><div class="row"><span>Payment status</span><span class="${details.paymentStatus === 'Paid' ? 'paid' : ''}">${safe(payStatusText)}</span></div></div><p>Present this receipt at the hospital reception. Valid only for the named hospital.</p></body></html>`);
+    : details.paymentStatus === 'Refunded'
+      ? `Refunded${details.refundReference ? ` (${details.refundReference})` : ''}`
+      : details.paymentStatus === 'Refund Pending'
+        ? `Refund processing${details.refundReference ? ` (${details.refundReference})` : ''}`
+        : details.paymentStatus === 'Refund Failed'
+          ? `Refund failed${details.refundReference ? ` (${details.refundReference})` : ''}`
+      : feeNum === 0
+        ? 'Waived (No Charge)'
+        : 'Unpaid (Pay at Hospital Desk)';
+  printWindow.document.write(`<html><head><title>Appointment & Fee Receipt</title><style>body{font-family:Arial,sans-serif;padding:40px;color:#172b4d}h1{color:#0f766e}.proof{border:2px solid #0f766e;border-radius:6px;padding:24px}.row{display:flex;justify-content:space-between;border-bottom:1px solid #ddd;padding:10px 0}.fee{font-size:18px;font-weight:bold}.paid{color:#0f6b4f;font-weight:bold}@media print{button{display:none}}</style></head><body><h1>ArogyaDesk Appointment, Token &amp; Fee Receipt</h1><div class="proof"><div class="row"><span>Reference</span><strong>${safe(details.id)}</strong></div><div class="row"><span>Digital Token</span><strong>${safe(tokenText)} (${safe(details.queueStatus || 'Waiting')})</strong></div><div class="row"><span>Hospital</span><strong>${safe(details.hospitalName || 'Selected hospital')}</strong></div><div class="row"><span>Patient</span><strong>${safe(details.patient)}</strong></div><div class="row"><span>Service</span><strong>${safe(details.appointmentType === 'emergency' ? 'Emergency care' : 'Scheduled OPD appointment')}</strong></div><div class="row"><span>Doctor</span><strong>${safe(details.doctor)}</strong></div><div class="row"><span>Department</span><strong>${safe(details.department)}</strong></div><div class="row"><span>Date & Time</span><strong>${safe(formatDate(details.date))} · ${safe(formatTime(details.time))}</strong></div><div class="row"><span>Booking status</span><strong>${safe(details.status)}</strong></div><div class="row"><span>Doctor consultation fee</span><span class="fee">${safe(feeDisplay)}</span></div><div class="row"><span>Payment status</span><span class="${details.paymentStatus === 'Paid' ? 'paid' : ''}">${safe(payStatusText)}</span></div></div><p>Present this digital token receipt at the hospital reception. Valid only for the named hospital.</p></body></html>`);
   printWindow.document.close();
   printWindow.focus();
   printWindow.print();
@@ -2839,32 +3252,104 @@ async function loadPatientBookings() {
       patientBookingsList.innerHTML = '<div class="empty-state">No appointments booked yet. Use the form above to book at KGMU, BHU, or any hospital.</div>';
       return;
     }
-    patientBookingsList.innerHTML = `<table><thead><tr><th>Reference</th><th>Hospital</th><th>Doctor</th><th>Date &amp; Time</th><th>Doctor Fee</th><th>Payment</th><th>Status</th><th>Action</th></tr></thead><tbody>${items.map((item) => {
+    patientBookingsList.innerHTML = `<table><thead><tr><th>Reference &amp; Token</th><th>Hospital</th><th>Doctor</th><th>Date &amp; Time</th><th>Doctor Fee</th><th>Payment / Refund</th><th>Status</th><th>Action</th></tr></thead><tbody>${items.map((item) => {
       const feeNum = Number(item.consultationFee || 0);
       const feeText = feeNum === 0 ? 'Free' : formatCurrency(feeNum);
+      const isEmg = item.appointmentType === 'emergency';
+      const tokenText = item.tokenDisplay || (item.tokenNumber ? `${isEmg ? 'EMG' : 'OPD'}-${String(item.tokenNumber).padStart(2, '0')}` : '—');
       const payBadge = item.paymentStatus === 'Paid'
         ? `<span class="payment-pill payment-pill-paid">Paid · ${safe(item.paymentMethod || 'Online')}</span>${item.paymentReference ? `<br><small style="color:var(--muted)">${safe(item.paymentReference)}</small>` : ''}`
-        : feeNum === 0 || item.paymentStatus === 'Waived'
-          ? '<span class="payment-pill payment-pill-free">Free / Waived</span>'
-          : '<span class="payment-pill payment-pill-unpaid">Unpaid</span>';
+        : item.paymentStatus === 'Refunded'
+          ? `<span class="payment-pill payment-pill-refunded">Refunded · ${formatCurrency(item.refundAmount ?? feeNum)}</span>${item.refundReference ? `<br><small style="color:var(--muted)">${safe(item.refundReference)}</small>` : ''}`
+          : item.paymentStatus === 'Refund Pending'
+            ? `<span class="payment-pill payment-pill-unpaid">Refund processing</span>${item.refundReference ? `<br><small style="color:var(--muted)">${safe(item.refundReference)}</small>` : ''}`
+            : item.paymentStatus === 'Refund Failed'
+              ? `<span class="payment-pill payment-pill-unpaid">Refund failed</span>${item.refundReference ? `<br><small style="color:var(--muted)">${safe(item.refundReference)}</small>` : ''}`
+          : feeNum === 0 || item.paymentStatus === 'Waived'
+            ? '<span class="payment-pill payment-pill-free">Free / Waived</span>'
+            : '<span class="payment-pill payment-pill-unpaid">Unpaid</span>';
       const canPay = item.status !== 'Cancelled' && item.paymentStatus === 'Unpaid' && feeNum > 0;
+      const canRetryRefund = item.status === 'Cancelled' && item.paymentStatus === 'Refund Failed';
+      const canCancel = (item.status !== 'Cancelled' && item.queueStatus !== 'Completed') || canRetryRefund;
       const payBtn = canPay
         ? `<button type="button" class="button button-primary btn-sm" data-patient-pay="${safe(item.id)}">Pay ${safe(feeText)}</button> `
         : '';
       return `<tr>
-        <td><strong>${safe(item.id)}</strong></td>
-        <td>${safe(item.hospitalName)}${item.appointmentType === 'emergency' ? '<span class="tag-emergency">Emergency</span>' : ''}</td>
+        <td><strong>${safe(item.id)}</strong><br><span class="token-pill${isEmg ? ' token-pill-emergency' : ''}">${safe(tokenText)}</span> <small>${safe(item.queueStatus || 'Waiting')}</small></td>
+        <td>${safe(item.hospitalName)}${isEmg ? '<span class="tag-emergency">Emergency</span>' : ''}</td>
         <td>${safe(item.doctor)}<br><small style="color:var(--muted)">${safe(item.department)}</small></td>
         <td>${formatDate(item.date)} · ${formatTime(item.time)}</td>
         <td><strong>${safe(feeText)}</strong></td>
         <td>${payBadge}</td>
         <td>${statusBadge(item.status)}</td>
-        <td>${payBtn}<button type="button" class="text-button" data-patient-proof="${safe(item.id)}">${item.paymentStatus === 'Paid' ? 'Receipt' : 'Proof'}</button>${item.status === 'Pending' ? ` <button type="button" class="text-button" data-patient-cancel="${safe(item.id)}">Cancel</button>` : ''}</td>
+        <td>${payBtn}<button type="button" class="text-button" data-patient-proof="${safe(item.id)}">${item.paymentStatus === 'Paid' ? 'Receipt' : 'Proof'}</button>${canCancel ? ` <button type="button" class="text-button" data-patient-cancel="${safe(item.id)}">${canRetryRefund ? 'Retry Refund' : item.paymentStatus === 'Paid' ? 'Cancel & Refund' : 'Cancel'}</button>` : ''}</td>
       </tr>`;
     }).join('')}</tbody></table>`;
     patientBookingsList._items = items;
   } catch (error) {
     patientBookingsList.innerHTML = `<div class="empty-state">${safe(error.message)}</div>`;
+  }
+}
+
+async function loadPatientEmergencies() {
+  const listEl = document.getElementById('patientEmergenciesList');
+  const summaryEl = document.getElementById('patientEmergenciesSummary');
+  if (!patientProfile || !listEl) return;
+  listEl.innerHTML = '<div class="empty-state">Loading emergency alerts...</div>';
+  try {
+    const alerts = await apiRequest('public/patient/emergencies');
+    if (summaryEl) summaryEl.textContent = `${alerts.length} Emergency SOS alert(s) under ${patientProfile.name}`;
+    if (!alerts.length) {
+      listEl.innerHTML = '<div class="empty-state">No emergency alerts sent under this account. Use the red Emergency SOS button if urgent help is needed.</div>';
+      return;
+    }
+    listEl.innerHTML = `<table><thead><tr><th>Alert ID</th><th>Hospital</th><th>Emergency</th><th>Ambulance</th><th>ETA</th><th>Live Status</th></tr></thead><tbody>${alerts.map((a) => `<tr>
+      <td><strong>${safe(a.id)}</strong></td>
+      <td>${safe(a.hospitalName)}<br><small>${safe(a.hospitalPhone || '')}</small></td>
+      <td><span class="tag-emergency" style="margin-left:0">${safe(a.emergencyType)}</span><br><small>${safe(a.pickupLocation || 'Direct arrival')}</small></td>
+      <td>${a.needsAmbulance ? safe(a.assignedAmbulance || 'Requested') : 'Self-transport'}</td>
+      <td>${a.etaMinutes ? `~${a.etaMinutes} min` : '—'}</td>
+      <td>${statusBadge(a.status)}</td>
+    </tr>`).join('')}</tbody></table>`;
+  } catch (error) {
+    listEl.innerHTML = `<div class="empty-state">${safe(error.message)}</div>`;
+  }
+}
+
+async function loadPatientRecords() {
+  const listEl = document.getElementById('patientRecordsList');
+  const summaryEl = document.getElementById('patientRecordsSummary');
+  if (!patientProfile || !listEl) return;
+  listEl.innerHTML = '<div class="empty-state">Loading digital health records...</div>';
+  try {
+    const records = await apiRequest('public/patient/records');
+    if (summaryEl) summaryEl.textContent = `${records.length} Digital Health Record(s) — share only with hospitals you approve.`;
+    if (!records.length) {
+      listEl.innerHTML = '<div class="empty-state">No digital prescriptions or lab reports recorded yet for your mobile number.</div>';
+      return;
+    }
+    listEl.innerHTML = records.map((rec) => {
+      const shareBlock = rec.activeShareCode
+        ? `<span class="share-code-badge">Share Code: ${safe(rec.activeShareCode)}</span><button type="button" class="text-button" data-revoke-share="${safe(rec.activeShareCode)}">Revoke Consent</button>`
+        : `<span style="font-size:12px;color:var(--muted)">Private to ${safe(rec.hospitalName)}</span><button type="button" class="button button-quiet btn-sm" data-share-record="${safe(rec.id)}">Share with Consent</button>`;
+      return `<article class="record-card">
+        <div class="record-card-head">
+          <div>
+            <span class="tag-opd" style="margin-left:0">${safe(rec.recordType)}</span>
+            <h4 style="margin-top:6px">${safe(rec.title)}</h4>
+          </div>
+          <small style="color:var(--muted)">${safe(rec.id)}</small>
+        </div>
+        <p><strong>Hospital:</strong> ${safe(rec.hospitalName)}${rec.doctorName ? ` · <strong>Doctor:</strong> ${safe(rec.doctorName)}` : ''}</p>
+        ${rec.diagnosis ? `<p><strong>Diagnosis:</strong> ${safe(rec.diagnosis)}</p>` : ''}
+        ${rec.medications ? `<p><strong>Prescription:</strong> ${safe(rec.medications)}</p>` : ''}
+        ${rec.labResults ? `<p><strong>Lab Results:</strong> ${safe(rec.labResults)}</p>` : ''}
+        ${rec.notes ? `<p><strong>Notes:</strong> ${safe(rec.notes)}</p>` : ''}
+        <div class="record-share-bar">${shareBlock}</div>
+      </article>`;
+    }).join('');
+  } catch (error) {
+    listEl.innerHTML = `<div class="empty-state">${safe(error.message)}</div>`;
   }
 }
 
@@ -2912,54 +3397,120 @@ function updateSelectedHospitalBanner(hospitalId) {
   publicSelectedHospitalBanner.hidden = false;
 }
 
+function populateStateDistrictFilters() {
+  const stateSelect = document.getElementById('publicStateFilter');
+  const districtSelect = document.getElementById('publicDistrictFilter');
+  if (!stateSelect || !districtSelect) return;
+  const currentState = stateSelect.value || 'all';
+  const currentDistrict = districtSelect.value || 'all';
+  const states = [...new Set(publicHospitalsCache.map((h) => String(h.state || '').trim()).filter(Boolean))].sort();
+  stateSelect.innerHTML = '<option value="all">All States</option>' + states.map((s) => `<option value="${safe(s)}">${safe(s)}</option>`).join('');
+  if (currentState !== 'all' && states.includes(currentState)) stateSelect.value = currentState;
+
+  const chosenState = stateSelect.value || 'all';
+  const districts = [...new Set(
+    publicHospitalsCache
+      .filter((h) => chosenState === 'all' || String(h.state || '').trim() === chosenState)
+      .map((h) => String(h.district || h.city || '').trim())
+      .filter(Boolean)
+  )].sort();
+  districtSelect.innerHTML = '<option value="all">All Districts</option>' + districts.map((d) => `<option value="${safe(d)}">${safe(d)}</option>`).join('');
+  if (currentDistrict !== 'all' && districts.includes(currentDistrict)) districtSelect.value = currentDistrict;
+}
+
+function updateNetworkCounters(filtered) {
+  const el = document.getElementById('hospitalNetworkCounters');
+  if (!el) return;
+  const govtCount = filtered.filter((h) => h.hospitalType === 'government').length;
+  const privCount = filtered.filter((h) => (h.hospitalType || 'private') !== 'government').length;
+  const verifiedCount = filtered.filter((h) => h.verificationStatus === 'Verified').length;
+  const openIcu = filtered.reduce((sum, h) => sum + Number(h.availableIcuBeds ?? 0), 0);
+  el.innerHTML = `<span class="network-counter-pill">Total: <strong>${filtered.length}</strong></span>
+    <span class="network-counter-pill">Govt: <strong>${govtCount}</strong></span>
+    <span class="network-counter-pill">Private: <strong>${privCount}</strong></span>
+    <span class="network-counter-pill">Verified: <strong>${verifiedCount}</strong></span>
+    <span class="network-counter-pill">Open ICU Beds: <strong>${openIcu}</strong></span>`;
+}
+
 function renderPublicHospitalDirectory() {
   if (!publicHospitalList) return;
   const selectedId = String(publicBookingForm.elements.hospitalId.value || '');
   const query = (publicHospitalSearch?.value || '').trim().toLowerCase();
+  const selectedState = document.getElementById('publicStateFilter')?.value || 'all';
+  const selectedDistrict = document.getElementById('publicDistrictFilter')?.value || 'all';
   const selectedFacility = publicFacilityFilter?.value || 'all';
+  const verifiedOnly = Boolean(document.getElementById('publicVerifiedOnly')?.checked);
+  const emergencyOnly = Boolean(document.getElementById('publicEmergencyOnly')?.checked);
   const sortMode = publicHospitalSort?.value || 'recommended';
 
   const filtered = publicHospitalsCache.filter((hospital) => {
     const typeMatch = publicHospitalFilter === 'all' || (hospital.hospitalType || 'private') === publicHospitalFilter;
+    const stateMatch = selectedState === 'all' || String(hospital.state || '').trim() === selectedState;
+    const distVal = String(hospital.district || hospital.city || '').trim();
+    const districtMatch = selectedDistrict === 'all' || distVal === selectedDistrict;
+    const verifiedMatch = !verifiedOnly || hospital.verificationStatus === 'Verified';
     const facList = Array.isArray(hospital.facilities) ? hospital.facilities : [];
+    const emergencyMatch = !emergencyOnly || (
+      facList.some((f) => f.toLowerCase().includes('emergency')) && Number(hospital.availableIcuBeds ?? hospital.icuBeds ?? 0) > 0
+    );
     const facilityMatch = selectedFacility === 'all' ||
       facList.some((f) => f.toLowerCase().includes(selectedFacility.toLowerCase()));
-    const text = `${hospital.name} ${hospital.city || ''} ${hospital.state || ''} ${hospital.address || ''} ${hospital.accreditation || ''} ${facList.join(' ')}`.toLowerCase();
-    return typeMatch && facilityMatch && (!query || text.includes(query));
+    const text = `${hospital.name} ${hospital.city || ''} ${hospital.district || ''} ${hospital.state || ''} ${hospital.address || ''} ${hospital.accreditation || ''} ${facList.join(' ')}`.toLowerCase();
+    return typeMatch && stateMatch && districtMatch && verifiedMatch && emergencyMatch && facilityMatch && (!query || text.includes(query));
   });
 
   filtered.sort((a, b) => {
-    if (sortMode === 'beds') return Number(b.totalBeds || 0) - Number(a.totalBeds || 0);
+    if (sortMode === 'beds') return Number(b.availableBeds ?? b.totalBeds ?? 0) - Number(a.availableBeds ?? a.totalBeds ?? 0);
+    if (sortMode === 'icu') return Number(b.availableIcuBeds ?? b.icuBeds ?? 0) - Number(a.availableIcuBeds ?? a.icuBeds ?? 0);
     if (sortMode === 'fee') {
       const feeA = a.minFee === null || a.minFee === undefined ? 999999 : Number(a.minFee);
       const feeB = b.minFee === null || b.minFee === undefined ? 999999 : Number(b.minFee);
       return feeA - feeB;
     }
-    return (b.facilities?.length || 0) - (a.facilities?.length || 0) || Number(b.totalBeds || 0) - Number(a.totalBeds || 0);
+    return (b.facilities?.length || 0) - (a.facilities?.length || 0) || Number(b.availableBeds ?? b.totalBeds ?? 0) - Number(a.availableBeds ?? a.totalBeds ?? 0);
   });
 
+  updateNetworkCounters(filtered);
+
   if (!filtered.length) {
-    publicHospitalList.innerHTML = '<div class="panel empty-state">No hospitals match your facility filter or search.</div>';
+    publicHospitalList.innerHTML = '<div class="panel empty-state">No hospitals match your State, District, Verification, or Facility filter.</div>';
     return;
   }
   publicHospitalList.innerHTML = filtered.map((hospital) => {
     const isGov = hospital.hospitalType === 'government';
     const isSelected = String(hospital.id) === selectedId;
-    const locationText = [hospital.address, hospital.city, hospital.state].filter(Boolean).join(', ') || 'Registered hospital facility';
+    const isCompared = publicCompareIds.includes(Number(hospital.id));
+    const locationText = [hospital.address, hospital.district && hospital.district !== hospital.city ? hospital.district : '', hospital.city, hospital.state].filter(Boolean).join(', ') || 'Registered hospital facility';
     const facList = Array.isArray(hospital.facilities) ? hospital.facilities : [];
+    const availBeds = hospital.availableBeds ?? hospital.totalBeds;
+    const availIcu = hospital.availableIcuBeds ?? hospital.icuBeds;
+    const isVerified = hospital.verificationStatus === 'Verified';
+    const verifyBadge = isVerified
+      ? '<span class="verification-badge verification-verified">Verified</span>'
+      : '<span class="verification-badge verification-pending">Pending Verification</span>';
     const statsParts = [
-      hospital.totalBeds !== null ? `Beds: <strong>${hospital.totalBeds}</strong>` : '',
-      hospital.icuBeds !== null ? `ICU: <strong>${hospital.icuBeds}</strong>` : '',
       `Doctors: <strong>${hospital.doctorCount ?? 0}</strong>`,
       hospital.minFee !== null ? `OPD: <strong>${hospital.minFee === 0 ? 'Free' : formatCurrency(hospital.minFee)}</strong>` : ''
     ].filter(Boolean);
+    const liveBedsHtml = (availBeds !== null || availIcu !== null)
+      ? `<div class="hospital-live-beds">
+          ${availBeds !== null ? `<span class="bed-chip">Avail Beds: <strong>${availBeds}</strong>/${hospital.totalBeds ?? availBeds}</span>` : ''}
+          ${availIcu !== null ? `<span class="bed-chip ${Number(availIcu) > 0 ? 'icu-open' : 'icu-full'}">Open ICU: <strong>${availIcu}</strong>/${hospital.icuBeds ?? availIcu}</span>` : ''}
+          ${hospital.ambulanceCount ? `<span class="bed-chip">Ambulances: <strong>${hospital.ambulanceCount}</strong></span>` : ''}
+        </div>`
+      : '';
     const facMarkup = facList.length
       ? `<div class="facility-tags">${facList.map((f) => `<span class="facility-pill">${safe(f)}</span>`).join('')}</div>`
       : '';
     return `<article class="hospital-card${isSelected ? ' selected' : ''}">
       <div class="hospital-card-top">
-        <h3>${safe(hospital.name)}</h3>
-        <span class="${isGov ? 'tag-gov' : 'tag-private'}">${isGov ? 'Government Hospital' : 'Private Hospital'}</span>
+        <div>
+          <h3>${safe(hospital.name)}</h3>
+          <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap">
+            <span class="${isGov ? 'tag-gov' : 'tag-private'}">${isGov ? 'Government Hospital' : 'Private Hospital'}</span>
+            ${verifyBadge}
+          </div>
+        </div>
       </div>
       <div class="hospital-meta">
         <span>${safe(locationText)}</span>
@@ -2968,31 +3519,68 @@ function renderPublicHospitalDirectory() {
         ${hospital.founderName ? `<span>Main Founder: <strong>${safe(hospital.founderName)}</strong></span>` : ''}
       </div>
       ${statsParts.length ? `<div class="hospital-stats-row">${statsParts.map((s) => `<span>${s}</span>`).join('')}</div>` : ''}
+      ${liveBedsHtml}
       ${facMarkup}
       ${hospital.about ? `<p class="hospital-about">${safe(hospital.about)}</p>` : ''}
       <div class="hospital-card-footer">
-        <span>${isGov ? 'Subsidized Govt OPD &amp; Emergency' : 'OPD &amp; Emergency Consultation'}</span>
+        <div class="hospital-compare-row">
+          <button type="button" class="button button-quiet btn-sm" data-compare-hospital="${hospital.id}">${isCompared ? 'In Compare ✓' : '+ Compare'}</button>
+          <button type="button" class="button button-sos btn-sm" data-sos-hospital="${hospital.id}">SOS</button>
+        </div>
         <button type="button" class="button ${isSelected ? 'button-primary' : 'button-quiet'}" data-select-hospital="${hospital.id}">${isSelected ? 'Selected' : 'View Doctors & Book'}</button>
       </div>
     </article>`;
   }).join('');
 }
 
+async function loadPublicHospitalQueue(hospitalId) {
+  const queueBox = document.getElementById('publicHospitalQueueBox');
+  if (!queueBox) return;
+  if (!hospitalId) {
+    queueBox.hidden = true;
+    return;
+  }
+  try {
+    const q = await apiRequest(`public/hospitals/${encodeURIComponent(hospitalId)}/queue`);
+    publicQueueSummary = q;
+    const serving = Array.isArray(q.nowServing) && q.nowServing.length
+      ? q.nowServing.map((item) => `<span class="token-pill">${safe(item.tokenDisplay)} · ${safe(item.doctor)}</span>`).join(' ')
+      : '<span>No active consultation right now — fast slot available</span>';
+    queueBox.innerHTML = `<div><strong>Live OPD Queue (${safe(q.date)})</strong><div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap">Now Serving: ${serving}</div></div>
+      <div><strong>Waiting:</strong> ${safe(q.waitingCount ?? 0)} · <strong>Total Today:</strong> ${safe(q.totalToday ?? 0)}</div>`;
+    queueBox.hidden = false;
+  } catch {
+    queueBox.hidden = true;
+  }
+}
+
 async function loadPublicHospitals() {
   const hospitalField = publicBookingForm.elements.hospitalId;
+  const sosHospField = document.querySelector('#emergencySosForm select[name="hospitalId"]');
   try {
     const hospitals = await apiRequest('public/hospitals');
     publicHospitalsCache = Array.isArray(hospitals) ? hospitals : [];
+    populateStateDistrictFilters();
     const previousId = hospitalField.value;
-    hospitalField.innerHTML = '<option value="">Select a hospital</option>' + publicHospitalsCache.map((hospital) => {
+    const optionsMarkup = publicHospitalsCache.map((hospital) => {
       const cat = hospital.hospitalType === 'government' ? 'Govt' : 'Private';
-      return `<option value="${hospital.id}">${safe(hospital.name)} (${cat})${hospital.city ? ` · ${safe(hospital.city)}` : ''}</option>`;
+      const dist = hospital.district || hospital.city || '';
+      return `<option value="${hospital.id}">${safe(hospital.name)} (${cat})${dist ? ` · ${safe(dist)}` : ''}</option>`;
     }).join('');
+    hospitalField.innerHTML = '<option value="">Select a hospital</option>' + optionsMarkup;
+    if (sosHospField) {
+      sosHospField.innerHTML = '<option value="">Select emergency hospital...</option>' + publicHospitalsCache.map((h) => {
+        const icu = h.availableIcuBeds ?? h.icuBeds ?? 0;
+        const amb = h.ambulanceCount ?? 0;
+        return `<option value="${h.id}">${safe(h.name)} (${safe(h.city || h.state || '')}) · ICU: ${icu} · Amb: ${amb}</option>`;
+      }).join('');
+    }
     if (previousId && publicHospitalsCache.some((h) => String(h.id) === String(previousId))) {
       hospitalField.value = previousId;
     } else if (publicHospitalsCache.length) {
       hospitalField.value = String(publicHospitalsCache[0].id);
       loadPublicDoctors(hospitalField.value);
+      loadPublicHospitalQueue(hospitalField.value);
     }
     updateSelectedHospitalBanner(hospitalField.value);
     renderPublicHospitalDirectory();
@@ -3047,8 +3635,6 @@ function updatePublicFeeSummary() {
   const selectedDoctor = publicDoctorsCache.find((d) => String(d.id) === doctorId);
   if (!selectedDoctor) {
     if (publicFeeSummary) publicFeeSummary.hidden = true;
-    if (publicPaymentField) publicPaymentField.hidden = true;
-    if (publicPayerDetailField) publicPayerDetailField.hidden = true;
     if (publicBookingSubmitBtn) publicBookingSubmitBtn.textContent = 'Submit booking';
     return;
   }
@@ -3058,24 +3644,17 @@ function updatePublicFeeSummary() {
       publicFeeSummary.innerHTML = `Doctor Fee for <strong>${safe(selectedDoctor.name)}</strong>: <strong>Free (No Charge)</strong>`;
       publicFeeSummary.hidden = false;
     }
-    if (publicPaymentField) publicPaymentField.hidden = true;
-    if (publicPayerDetailField) publicPayerDetailField.hidden = true;
     if (publicBookingSubmitBtn) publicBookingSubmitBtn.textContent = 'Confirm free emergency booking';
     return;
   }
-  const paymentOption = String(publicBookingForm.elements.paymentOption?.value || 'UPI');
-  const payingNow = paymentOption !== 'desk';
   if (publicFeeSummary) {
-    publicFeeSummary.innerHTML = `Doctor Consultation Charge (<strong>${safe(selectedDoctor.name)}</strong>): <strong>${formatCurrency(feeNum)}</strong>`;
+    const paymentHelp = patientProfile
+      ? 'Pay securely with Razorpay from My Visits after booking.'
+      : 'Sign in before booking to pay online; guest bookings are payable at the hospital desk.';
+    publicFeeSummary.innerHTML = `Doctor Consultation Charge (<strong>${safe(selectedDoctor.name)}</strong>): <strong>${formatCurrency(feeNum)}</strong><br><small>${paymentHelp}</small>`;
     publicFeeSummary.hidden = false;
   }
-  if (publicPaymentField) publicPaymentField.hidden = false;
-  if (publicPayerDetailField) publicPayerDetailField.hidden = !payingNow;
-  if (publicBookingSubmitBtn) {
-    publicBookingSubmitBtn.textContent = payingNow
-      ? `Pay ${formatCurrency(feeNum)} & Book Appointment`
-      : 'Book & Pay at Hospital Desk';
-  }
+  if (publicBookingSubmitBtn) publicBookingSubmitBtn.textContent = 'Book appointment';
 }
 
 function updatePublicDoctorDropdown() {
@@ -3105,6 +3684,7 @@ async function loadPublicDoctors(hospitalId) {
     publicDoctorsCache = Array.isArray(result.doctors) ? result.doctors : [];
     updatePublicDoctorDropdown();
     renderPublicDoctorsDirectory(result.hospital?.name || '');
+    loadPublicHospitalQueue(hospitalId);
   } catch (error) {
     publicDoctorsCache = [];
     doctorField.innerHTML = '<option value="">Doctors unavailable</option>';
@@ -3115,6 +3695,13 @@ async function loadPublicDoctors(hospitalId) {
 publicHospitalSearch?.addEventListener('input', renderPublicHospitalDirectory);
 publicFacilityFilter?.addEventListener('change', renderPublicHospitalDirectory);
 publicHospitalSort?.addEventListener('change', renderPublicHospitalDirectory);
+document.getElementById('publicStateFilter')?.addEventListener('change', () => {
+  populateStateDistrictFilters();
+  renderPublicHospitalDirectory();
+});
+document.getElementById('publicDistrictFilter')?.addEventListener('change', renderPublicHospitalDirectory);
+document.getElementById('publicVerifiedOnly')?.addEventListener('change', renderPublicHospitalDirectory);
+document.getElementById('publicEmergencyOnly')?.addEventListener('change', renderPublicHospitalDirectory);
 document.querySelectorAll('[data-hospital-filter]').forEach((button) => {
   button.addEventListener('click', () => {
     publicHospitalFilter = button.dataset.hospitalFilter || 'all';
@@ -3122,12 +3709,96 @@ document.querySelectorAll('[data-hospital-filter]').forEach((button) => {
     renderPublicHospitalDirectory();
   });
 });
+
+function updateCompareCountBadge() {
+  const badge = document.getElementById('compareCount');
+  if (badge) badge.textContent = String(publicCompareIds.length);
+}
+
+function openCompareHospitalsModal() {
+  const modalEl = document.getElementById('compareHospitalsModal');
+  const bodyEl = document.getElementById('compareHospitalsContent');
+  if (!modalEl || !bodyEl) return;
+  const chosen = publicHospitalsCache.filter((h) => publicCompareIds.includes(Number(h.id)));
+  if (!chosen.length) {
+    showToast('Select 2 to 4 hospitals using "+ Compare" on hospital cards first.');
+    return;
+  }
+  const colHeader = chosen.map((h) => `<th>${safe(h.name)}<br><small>${h.hospitalType === 'government' ? 'Government' : 'Private'}</small></th>`).join('');
+  const rowMarkup = (label, fn) => `<tr><td><strong>${label}</strong></td>${chosen.map((h) => `<td>${fn(h)}</td>`).join('')}</tr>`;
+  bodyEl.innerHTML = `<table class="compare-table"><thead><tr><th>Criteria</th>${colHeader}</tr></thead><tbody>
+    ${rowMarkup('Location', (h) => safe([h.district || h.city, h.state].filter(Boolean).join(', ') || '—'))}
+    ${rowMarkup('Verification', (h) => `<span class="verification-badge ${h.verificationStatus === 'Verified' ? 'verification-verified' : 'verification-pending'}">${safe(h.verificationStatus || 'Pending')}</span>`)}
+    ${rowMarkup('Lowest OPD Fee', (h) => h.minFee === null ? '—' : h.minFee === 0 ? 'Free' : formatCurrency(h.minFee))}
+    ${rowMarkup('Available Beds', (h) => `${h.availableBeds ?? h.totalBeds ?? '—'} / ${h.totalBeds ?? '—'}`)}
+    ${rowMarkup('Available ICU', (h) => `${h.availableIcuBeds ?? h.icuBeds ?? '—'} / ${h.icuBeds ?? '—'}`)}
+    ${rowMarkup('Ambulances', (h) => safe(h.ambulanceCount ?? 0))}
+    ${rowMarkup('Doctors', (h) => safe(h.doctorCount ?? 0))}
+    ${rowMarkup('Facilities', (h) => (h.facilities || []).map((f) => `<span class="facility-pill">${safe(f)}</span>`).join(' ') || '—')}
+    ${rowMarkup('Helpline', (h) => safe(h.phone || '—'))}
+  </tbody></table>`;
+  modalEl.classList.add('open');
+  modalEl.setAttribute('aria-hidden', 'false');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeCompareModal() {
+  const modalEl = document.getElementById('compareHospitalsModal');
+  if (!modalEl) return;
+  modalEl.classList.remove('open');
+  modalEl.setAttribute('aria-hidden', 'true');
+  document.body.style.overflow = '';
+}
+
+function openEmergencySosModal(preselectHospitalId = '') {
+  const modalEl = document.getElementById('emergencySosModal');
+  const formEl = document.getElementById('emergencySosForm');
+  const resultEl = document.getElementById('emergencySosResult');
+  if (!modalEl || !formEl) return;
+  if (resultEl) resultEl.hidden = true;
+  if (preselectHospitalId && formEl.elements.hospitalId) {
+    formEl.elements.hospitalId.value = String(preselectHospitalId);
+  }
+  modalEl.classList.add('open');
+  modalEl.setAttribute('aria-hidden', 'false');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeEmergencySosModal() {
+  const modalEl = document.getElementById('emergencySosModal');
+  if (!modalEl) return;
+  modalEl.classList.remove('open');
+  modalEl.setAttribute('aria-hidden', 'true');
+  document.body.style.overflow = '';
+}
+
 publicHospitalList?.addEventListener('click', (event) => {
+  const compareBtn = event.target.closest('[data-compare-hospital]');
+  if (compareBtn) {
+    const id = Number(compareBtn.dataset.compareHospital);
+    if (publicCompareIds.includes(id)) {
+      publicCompareIds = publicCompareIds.filter((item) => item !== id);
+    } else if (publicCompareIds.length >= 4) {
+      showToast('You can compare up to 4 hospitals at once.');
+      return;
+    } else {
+      publicCompareIds.push(id);
+    }
+    updateCompareCountBadge();
+    renderPublicHospitalDirectory();
+    return;
+  }
+  const sosBtn = event.target.closest('[data-sos-hospital]');
+  if (sosBtn) {
+    openEmergencySosModal(sosBtn.dataset.sosHospital);
+    return;
+  }
   const selectButton = event.target.closest('[data-select-hospital]');
   if (!selectButton) return;
   const hospitalId = selectButton.dataset.selectHospital;
   publicBookingForm.elements.hospitalId.value = hospitalId;
   loadPublicDoctors(hospitalId);
+  loadPublicHospitalQueue(hospitalId);
   updateSelectedHospitalBanner(hospitalId);
   renderPublicHospitalDirectory();
   if (window.matchMedia('(max-width: 900px)').matches) {
@@ -3154,7 +3825,6 @@ if (publicBookingForm) {
     syncPublicAppointmentTypeFields();
   });
   publicBookingForm.elements.doctorId?.addEventListener('change', updatePublicFeeSummary);
-  publicBookingForm.elements.paymentOption?.addEventListener('change', updatePublicFeeSummary);
   publicDoctorList?.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-book-doctor]');
     if (!btn) return;
@@ -3177,10 +3847,6 @@ if (publicBookingForm) {
   submitButton.disabled = true;
   publicBookingMessage.hidden = true;
   const data = new FormData(publicBookingForm);
-  const paymentOption = String(data.get('paymentOption') || 'desk');
-  const selectedDoc = publicDoctorsCache.find((d) => String(d.id) === String(data.get('doctorId')));
-  const docFee = Number(selectedDoc?.consultation_fee || 0);
-  const payNow = docFee > 0 && paymentOption !== 'desk';
   try {
     const result = await apiRequest('public/appointments', {
       method: 'POST',
@@ -3194,19 +3860,17 @@ if (publicBookingForm) {
         conditionDetails: String(data.get('conditionDetails') || '').trim(),
         patientPhone: normalizeMobilePhone(String(data.get('patientPhone') || '')),
         date: String(data.get('date')),
-        time: String(data.get('time')),
-        payNow,
-        paymentMethod: payNow ? paymentOption : 'Cash at Desk'
+        time: String(data.get('time'))
       })
     });
     publicBookingMessage.className = 'auth-message success';
     const hospitalName = publicBookingForm.elements.hospitalId.selectedOptions[0]?.textContent || 'Selected hospital';
-    const payLine = result.paymentStatus === 'Paid'
-      ? `<br>Doctor fee <strong>${formatCurrency(result.consultationFee)}</strong> paid via <strong>${safe(result.paymentMethod)}</strong> (Ref: <strong>${safe(result.paymentReference)}</strong>).`
-      : Number(result.consultationFee || 0) === 0
+    const payLine = Number(result.consultationFee || 0) === 0
         ? '<br>Doctor consultation is <strong>Free</strong>.'
-        : `<br>Doctor fee <strong>${formatCurrency(result.consultationFee)}</strong> can be paid at the desk or from My Booked Appointments after patient login.`;
-    publicBookingMessage.innerHTML = `Booking confirmed. Reference: <strong>${safe(result.id)}</strong>.${payLine}<br><button type="button" id="printBookingProof" class="button button-primary" style="margin-top:10px">${result.paymentStatus === 'Paid' ? 'Print paid receipt' : 'Print booking proof'}</button>`;
+        : `<br>Doctor fee <strong>${formatCurrency(result.consultationFee)}</strong> is due. ${patientProfile ? 'Pay securely with Razorpay from My Visits.' : 'This guest booking is payable at the hospital desk.'}`;
+    const tok = result.tokenDisplay || (result.tokenNumber ? `OPD-${String(result.tokenNumber).padStart(2, '0')}` : '');
+    publicBookingMessage.innerHTML = `Booking confirmed. Reference: <strong>${safe(result.id)}</strong>${tok ? ` · Digital Token: <strong>${safe(tok)}</strong>` : ''}.${payLine}<br><button type="button" id="printBookingProof" class="button button-primary" style="margin-top:10px">Print booking proof</button>`;
+    loadPublicHospitalQueue(result.hospitalId);
     publicBookingMessage.hidden = false;
     document.getElementById('printBookingProof')?.addEventListener('click', () => {
       openBookingProofWindow({ ...result, hospitalName: result.hospitalName || hospitalName });
@@ -3257,22 +3921,60 @@ patientPayModal?.addEventListener('click', (event) => {
   if (event.target === patientPayModal) closePatientPayModal();
 });
 
+function loadRazorpayCheckout() {
+  if (window.Razorpay) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const checkoutScript = document.createElement('script');
+    checkoutScript.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    checkoutScript.onload = () => window.Razorpay
+      ? resolve()
+      : reject(new Error('Razorpay checkout did not load. Check your connection and try again.'));
+    checkoutScript.onerror = () => reject(new Error('Could not load Razorpay checkout. Check your connection and try again.'));
+    document.head.appendChild(checkoutScript);
+  });
+}
+
 patientPayForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const submitBtn = document.getElementById('patientPaySubmitBtn');
   if (submitBtn) submitBtn.disabled = true;
   const data = new FormData(patientPayForm);
   const code = String(data.get('code') || '').trim();
-  const paymentMethod = String(data.get('paymentMethod') || 'UPI');
   try {
-    const res = await apiRequest(`public/patient/appointments/${encodeURIComponent(code)}/pay`, {
-      method: 'POST',
-      body: JSON.stringify({ paymentMethod })
+    await loadRazorpayCheckout();
+    const order = await apiRequest(`public/patient/appointments/${encodeURIComponent(code)}/payment-order`, { method: 'POST' });
+    if (typeof window.Razorpay !== 'function') throw new Error('Razorpay checkout is unavailable. Try again later.');
+    const checkout = new window.Razorpay({
+      key: order.keyId,
+      amount: order.amount,
+      currency: order.currency,
+      name: 'ArogyaDesk',
+      description: order.description,
+      order_id: order.orderId,
+      prefill: {
+        name: order.patientName,
+        email: order.patientEmail,
+        contact: order.patientPhone
+      },
+      theme: { color: '#0f766e' },
+      handler: async (paymentResponse) => {
+        try {
+          const verified = await apiRequest(`public/patient/appointments/${encodeURIComponent(code)}/verify-payment`, {
+            method: 'POST',
+            body: JSON.stringify(paymentResponse)
+          });
+          showToast(verified.message || 'Payment verified by Razorpay.');
+          await loadPatientBookings();
+        } catch (error) {
+          showToast(`Payment could not be verified: ${error.message}`);
+        }
+      },
+      modal: {
+        ondismiss: () => showToast('Payment was not completed. Your appointment remains unpaid.')
+      }
     });
     closePatientPayModal();
-    patientPayForm.reset();
-    showToast(res.message || 'Doctor consultation fee paid.');
-    await loadPatientBookings();
+    checkout.open();
   } catch (error) {
     showToast(error.message);
   } finally {
@@ -3305,17 +4007,148 @@ patientBookingsList?.addEventListener('click', async (event) => {
   const cancelBtn = event.target.closest('[data-patient-cancel]');
   if (cancelBtn) {
     const code = cancelBtn.dataset.patientCancel;
-    if (!window.confirm(`Cancel appointment ${code}?`)) return;
+    const retryRefund = cancelBtn.textContent.trim() === 'Retry Refund';
+    const confirmMessage = retryRefund
+      ? `Retry the failed refund for appointment ${code}?`
+      : `Cancel appointment ${code}? Paid fees are refunded through Razorpay.`;
+    if (!window.confirm(confirmMessage)) return;
     cancelBtn.disabled = true;
     try {
-      await apiRequest(`public/patient/appointments/${encodeURIComponent(code)}/cancel`, { method: 'PATCH' });
-      showToast('Appointment cancelled.');
+      const res = await apiRequest(`public/patient/appointments/${encodeURIComponent(code)}/cancel`, { method: 'PATCH' });
+      showToast(res.paymentStatus === 'Refunded'
+        ? `Cancelled & refunded (${res.refundReference}).`
+        : res.paymentStatus === 'Refund Pending'
+          ? `Cancelled; Razorpay refund is processing (${res.refundReference}).`
+          : res.message || 'Appointment cancelled.');
       loadPatientBookings();
     } catch (error) {
       showToast(error.message);
       cancelBtn.disabled = false;
     }
   }
+});
+
+// Compare, Emergency SOS, Medical Record Sharing, Mobile Nav & PWA Service Worker
+document.getElementById('openCompareHospitalsBtn')?.addEventListener('click', openCompareHospitalsModal);
+document.getElementById('compareModalClose')?.addEventListener('click', closeCompareModal);
+document.getElementById('compareModalDoneBtn')?.addEventListener('click', closeCompareModal);
+document.getElementById('clearCompareHospitalsBtn')?.addEventListener('click', () => {
+  publicCompareIds = [];
+  updateCompareCountBadge();
+  renderPublicHospitalDirectory();
+  closeCompareModal();
+});
+document.getElementById('openEmergencySosBtn')?.addEventListener('click', () => openEmergencySosModal());
+document.getElementById('patientSectionSosBtn')?.addEventListener('click', () => openEmergencySosModal());
+document.getElementById('emergencySosClose')?.addEventListener('click', closeEmergencySosModal);
+document.getElementById('emergencySosCancelBtn')?.addEventListener('click', closeEmergencySosModal);
+
+document.getElementById('emergencySosForm')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const submitBtn = document.getElementById('emergencySosSubmitBtn');
+  const resultEl = document.getElementById('emergencySosResult');
+  if (submitBtn) submitBtn.disabled = true;
+  const d = new FormData(form);
+  try {
+    const res = await apiRequest('public/emergency-sos', {
+      method: 'POST',
+      body: JSON.stringify({
+        hospitalId: Number(d.get('hospitalId')),
+        patientName: String(d.get('patientName') || '').trim(),
+        patientPhone: normalizeMobilePhone(String(d.get('patientPhone') || '')),
+        emergencyType: String(d.get('emergencyType') || ''),
+        pickupLocation: String(d.get('pickupLocation') || '').trim(),
+        needsAmbulance: Boolean(form.elements.needsAmbulance?.checked),
+        etaMinutes: Number(d.get('etaMinutes') || 15),
+        notes: String(d.get('notes') || '').trim()
+      })
+    });
+    if (resultEl) {
+      resultEl.innerHTML = `<strong>SOS Alert Sent (${safe(res.id)})</strong><br>Hospital: <strong>${safe(res.hospitalName)}</strong> · Helpline: <strong>${safe(res.hospitalPhone || 'ER Desk')}</strong><br>Live ICU Open: <strong>${safe(res.availableIcuBeds ?? 'N/A')}</strong> · Avail Beds: <strong>${safe(res.availableBeds ?? 'N/A')}</strong><br>Status: <strong>${safe(res.status)}</strong>`;
+      resultEl.hidden = false;
+    }
+    showToast(res.message || 'Emergency SOS transmitted to hospital.');
+    if (patientProfile) loadPatientEmergencies();
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+});
+
+document.getElementById('patientRecordsList')?.addEventListener('click', async (event) => {
+  const shareBtn = event.target.closest('[data-share-record]');
+  if (shareBtn) {
+    const code = shareBtn.dataset.shareRecord;
+    const targetHospitalName = window.prompt('Which hospital are you consenting to share this record with? (Leave blank for any hospital redeeming your code)', '') || '';
+    shareBtn.disabled = true;
+    try {
+      const res = await apiRequest(`public/patient/records/${encodeURIComponent(code)}/share`, {
+        method: 'POST',
+        body: JSON.stringify({ targetHospitalName })
+      });
+      showToast(`Share code ready: ${res.shareCode}`);
+      loadPatientRecords();
+    } catch (error) {
+      showToast(error.message);
+      shareBtn.disabled = false;
+    }
+    return;
+  }
+  const revokeBtn = event.target.closest('[data-revoke-share]');
+  if (revokeBtn) {
+    const shareCode = revokeBtn.dataset.revokeShare;
+    revokeBtn.disabled = true;
+    try {
+      await apiRequest(`public/patient/shares/${encodeURIComponent(shareCode)}/revoke`, { method: 'PATCH' });
+      showToast('Record share consent revoked.');
+      loadPatientRecords();
+    } catch (error) {
+      showToast(error.message);
+      revokeBtn.disabled = false;
+    }
+  }
+});
+
+document.getElementById('patientMobileNav')?.addEventListener('click', (event) => {
+  const item = event.target.closest('[data-patient-mobile]');
+  if (!item) return;
+  const target = item.dataset.patientMobile;
+  if (target === 'sos') {
+    openEmergencySosModal();
+    return;
+  }
+  if (target === 'visits' || target === 'records') {
+    if (!patientProfile) {
+      showPatientAuthView('login');
+      return;
+    }
+    const sec = document.getElementById(target === 'visits' ? 'patientBookingsSection' : 'patientRecordsSection');
+    sec?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+});
+
+if (window.location.hash === '#sos' && PORTAL_MODE === 'patient') {
+  setTimeout(() => openEmergencySosModal(), 250);
+}
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}
+let deferredPwaPrompt = null;
+const pwaInstallBtn = document.getElementById('pwaInstallBtn');
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  deferredPwaPrompt = event;
+  if (pwaInstallBtn) pwaInstallBtn.hidden = false;
+});
+pwaInstallBtn?.addEventListener('click', async () => {
+  if (!deferredPwaPrompt) return;
+  deferredPwaPrompt.prompt();
+  await deferredPwaPrompt.userChoice;
+  deferredPwaPrompt = null;
+  pwaInstallBtn.hidden = true;
 });
 
 patientAuthForm?.addEventListener('submit', async (event) => {

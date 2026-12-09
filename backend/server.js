@@ -2,7 +2,7 @@ const express = require('express');
 const mysql = require('mysql2/promise');
 const cors = require('cors');
 const path = require('path');
-const { randomBytes, randomInt, scrypt: scryptCallback, createHash, timingSafeEqual } = require('crypto');
+const { randomBytes, randomInt, scrypt: scryptCallback, createHash, createHmac, timingSafeEqual } = require('crypto');
 const { promisify } = require('util');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
@@ -22,6 +22,7 @@ app.use(cors({
   },
   credentials: true
 }));
+app.post('/api/webhooks/razorpay', express.raw({ type: 'application/json' }), handleRazorpayWebhook);
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static(path.join(__dirname, '..', 'frontend'), { index: false }));
 
@@ -50,6 +51,8 @@ const db = mysql.createPool({
 
 let databaseReady;
 let appointmentsTableReady;
+let emergencyTableReady;
+let medicalRecordsTableReady;
 let dashboardTablesReady;
 let patientsTableReady;
 let authTablesReady;
@@ -132,6 +135,26 @@ async function ensureAuthTables() {
       if (!aboutColumns.length) {
         await db.query('ALTER TABLE hospitals ADD COLUMN about TEXT NULL AFTER accreditation');
       }
+      const [districtColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'district'");
+      if (!districtColumns.length) {
+        await db.query('ALTER TABLE hospitals ADD COLUMN district VARCHAR(100) NULL AFTER city');
+      }
+      const [verificationColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'verification_status'");
+      if (!verificationColumns.length) {
+        await db.query("ALTER TABLE hospitals ADD COLUMN verification_status ENUM('Pending', 'Verified', 'Suspended') NOT NULL DEFAULT 'Verified' AFTER active");
+      }
+      const [availBedsColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'available_beds'");
+      if (!availBedsColumns.length) {
+        await db.query('ALTER TABLE hospitals ADD COLUMN available_beds INT UNSIGNED NULL AFTER total_beds');
+      }
+      const [availIcuColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'available_icu_beds'");
+      if (!availIcuColumns.length) {
+        await db.query('ALTER TABLE hospitals ADD COLUMN available_icu_beds INT UNSIGNED NULL AFTER icu_beds');
+      }
+      const [ambulanceColumns] = await db.query("SHOW COLUMNS FROM hospitals LIKE 'ambulance_count'");
+      if (!ambulanceColumns.length) {
+        await db.query('ALTER TABLE hospitals ADD COLUMN ambulance_count SMALLINT UNSIGNED NOT NULL DEFAULT 2 AFTER available_icu_beds');
+      }
       await db.query(
         'INSERT IGNORE INTO hospitals (id, name, hospital_type, address, city, state, phone) VALUES (1, ?, ?, ?, ?, ?, ?)',
         ['Metro Multi-Specialty Hospital', 'private', 'Sector 18, Link Road', 'Noida', 'Uttar Pradesh', '0120-4102200']
@@ -172,6 +195,25 @@ async function ensureAuthTables() {
           [fac, beds, icu, accred, aboutText, hName]
         );
       }
+      const nationalHospitals = [
+        ['AIIMS New Delhi (All India Institute of Medical Sciences)', 'government', 'Ansari Nagar, Ring Road', 'New Delhi', 'South Delhi', 'Delhi', '011-26588500', '24x7 Emergency, ICU & Ventilator, NICU (Newborn ICU), CT Scan & MRI, Blood Bank, Operation Theatre, Pathology & Lab, 24x7 Pharmacy, Ambulance Service, Dialysis Unit, Ayushman Bharat / Cashless', 2500, 420, 220, 32, 'Apex National Medical Institute', 'Premier central government medical institute providing tertiary care across all super-specialties.', 14],
+        ['KEM Hospital (King Edward Memorial), Mumbai', 'government', 'Acharya Donde Marg, Parel', 'Mumbai', 'Mumbai City', 'Maharashtra', '022-24107000', '24x7 Emergency, ICU & Ventilator, NICU (Newborn ICU), CT Scan & MRI, Blood Bank, Operation Theatre, Pathology & Lab, 24x7 Pharmacy, Ambulance Service, Dialysis Unit, Ayushman Bharat / Cashless', 1800, 310, 140, 24, 'Municipal Teaching & Trauma Center', 'One of Western India’s largest public tertiary hospitals for trauma, cardiology, and emergency care.', 10],
+        ['Victoria Hospital (BMCRI), Bengaluru', 'government', 'Fort Road, K.R. Market', 'Bengaluru', 'Bengaluru Urban', 'Karnataka', '080-26701150', '24x7 Emergency, ICU & Ventilator, CT Scan & MRI, Blood Bank, Operation Theatre, Pathology & Lab, 24x7 Pharmacy, Ambulance Service, Ayushman Bharat / Cashless', 1000, 185, 90, 14, 'Govt Medical College Hospital', 'Major government tertiary referral hospital in Karnataka with 24x7 trauma & critical care.', 8],
+        ['Apollo Multi-Specialty Hospital, Chennai', 'private', '21 Greams Lane, Off Greams Road', 'Chennai', 'Chennai', 'Tamil Nadu', '044-28293333', '24x7 Emergency, ICU & Ventilator, NICU (Newborn ICU), CT Scan & MRI, Blood Bank, Operation Theatre, Pathology & Lab, 24x7 Pharmacy, Ambulance Service, Dialysis Unit, Ayushman Bharat / Cashless', 560, 110, 95, 18, 'JCI & NABH Accredited Flagship', 'Leading private quaternary care hospital specializing in cardiology, transplants, and robotics.', 10],
+        ['PGIMER (Postgraduate Institute), Chandigarh', 'government', 'Sector 12', 'Chandigarh', 'Chandigarh', 'Chandigarh', '0172-2746018', '24x7 Emergency, ICU & Ventilator, NICU (Newborn ICU), CT Scan & MRI, Blood Bank, Operation Theatre, Pathology & Lab, 24x7 Pharmacy, Ambulance Service, Dialysis Unit, Ayushman Bharat / Cashless', 1950, 280, 180, 26, 'Institute of National Importance', 'Northern India’s apex postgraduate referral & trauma hospital.', 12]
+      ];
+      for (const [nName, nType, nAddr, nCity, nDist, nState, nPhone, nFac, nBeds, nAvailBeds, nIcu, nAvailIcu, nAccred, nAbout, nAmb] of nationalHospitals) {
+        await db.execute(
+          `INSERT IGNORE INTO hospitals
+           (name, hospital_type, address, city, district, state, phone, facilities_text, total_beds, available_beds, icu_beds, available_icu_beds, ambulance_count, accreditation, about, verification_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Verified')`,
+          [nName, nType, nAddr, nCity, nDist, nState, nPhone, nFac, nBeds, nAvailBeds, nIcu, nAvailIcu, nAmb, nAccred, nAbout]
+        );
+      }
+      await db.query('UPDATE hospitals SET district = COALESCE(district, city) WHERE district IS NULL AND city IS NOT NULL');
+      await db.query('UPDATE hospitals SET available_beds = GREATEST(FLOOR(total_beds * 0.2), 4) WHERE available_beds IS NULL AND total_beds IS NOT NULL');
+      await db.query('UPDATE hospitals SET available_icu_beds = GREATEST(FLOOR(icu_beds * 0.25), 1) WHERE available_icu_beds IS NULL AND icu_beds IS NOT NULL');
+      await db.query("UPDATE hospitals SET verification_status = 'Verified' WHERE verification_status IS NULL");
       await db.query(`
         CREATE TABLE IF NOT EXISTS admins (
           id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -208,6 +250,11 @@ async function ensureAuthTables() {
       if (!revokedByColumns.length) {
         await db.query('ALTER TABLE admins ADD COLUMN revoked_by BIGINT UNSIGNED NULL AFTER revoked_at');
       }
+      const [centralAdminCols] = await db.query("SHOW COLUMNS FROM admins LIKE 'is_central_admin'");
+      if (!centralAdminCols.length) {
+        await db.query('ALTER TABLE admins ADD COLUMN is_central_admin TINYINT(1) NOT NULL DEFAULT 0 AFTER is_founder');
+      }
+      await db.query('UPDATE admins SET is_central_admin = 1 WHERE id = 1');
       await db.query(`
         UPDATE admins
         INNER JOIN (
@@ -409,6 +456,7 @@ function publicAdmin(admin) {
     phone: admin.mobile_phone || admin.phone || '',
     role: admin.role,
     isFounder: Boolean(admin.is_founder ?? admin.isFounder),
+    isCentralAdmin: Boolean(admin.is_central_admin ?? admin.isCentralAdmin),
     status: admin.status || 'active',
     pinConfigured: admin.pinConfigured !== undefined ? Boolean(admin.pinConfigured) : Boolean(admin.staff_pin_hash),
     hospitalId: admin.hospital_id || admin.hospitalId || null,
@@ -420,7 +468,7 @@ async function getAdminForToken(token) {
   if (!token) return null;
   const [rows] = await db.execute(`
     SELECT admins.id, admins.name, admins.email, admins.mobile_phone, admins.role,
-           admins.is_founder, admins.status, admins.hospital_id,
+           admins.is_founder, admins.is_central_admin, admins.status, admins.hospital_id,
            hospitals.name AS hospital_name, hospitals.staff_pin_hash
     FROM admin_sessions
     INNER JOIN admins ON admins.id = admin_sessions.admin_id
@@ -762,6 +810,7 @@ app.post('/api/auth/register', async (req, res) => {
   const hospitalIdInput = Number(req.body?.hospitalId);
   const hospitalType = req.body?.hospitalType === 'government' ? 'government' : 'private';
   const city = typeof req.body?.city === 'string' ? req.body.city.trim().slice(0, 100) : '';
+  const district = typeof req.body?.district === 'string' && req.body.district.trim() ? req.body.district.trim().slice(0, 100) : city;
   const address = typeof req.body?.address === 'string' ? req.body.address.trim().slice(0, 255) : '';
   const state = typeof req.body?.state === 'string' ? req.body.state.trim().slice(0, 100) : '';
   const hospitalPhone = typeof req.body?.hospitalPhone === 'string' ? req.body.hospitalPhone.trim().slice(0, 20) : '';
@@ -892,8 +941,8 @@ app.post('/api/auth/register', async (req, res) => {
       const staffPinHash = await hashPassword(staffPin);
       await connection.beginTransaction();
       const [hospitalResult] = await connection.execute(
-        'INSERT INTO hospitals (name, hospital_type, address, city, state, phone, facilities_text, total_beds, icu_beds, accreditation, about, staff_pin_hash, pin_updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())',
-        [hospitalName, hospitalType, address || null, city || null, state || null, hospitalPhone || null, facilityData.facilitiesText, facilityData.totalBeds, facilityData.icuBeds, facilityData.accreditation, facilityData.about, staffPinHash]
+        "INSERT INTO hospitals (name, hospital_type, address, city, district, state, phone, facilities_text, total_beds, available_beds, icu_beds, available_icu_beds, ambulance_count, accreditation, about, verification_status, staff_pin_hash, pin_updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, NOW())",
+        [hospitalName, hospitalType, address || null, city || null, district || null, state || null, hospitalPhone || null, facilityData.facilitiesText, facilityData.totalBeds, facilityData.availableBeds, facilityData.icuBeds, facilityData.availableIcuBeds, facilityData.ambulanceCount, facilityData.accreditation, facilityData.about, staffPinHash]
       );
       const hospitalId = hospitalResult.insertId;
       const [result] = await connection.execute(
@@ -959,7 +1008,7 @@ app.post('/api/auth/login', async (req, res) => {
     let rows = [];
     const loginSelect = `
       SELECT admins.id, admins.name, admins.email, admins.mobile_phone, admins.role,
-             admins.is_founder, admins.status, admins.password_hash,
+             admins.is_founder, admins.is_central_admin, admins.status, admins.password_hash,
              admins.hospital_id, hospitals.name AS hospital_name, hospitals.staff_pin_hash
       FROM admins
       LEFT JOIN hospitals ON hospitals.id = admins.hospital_id
@@ -1280,13 +1329,26 @@ function normalizeFacilitiesInput(body) {
   const icuBedsRaw = body.icuBeds === '' || body.icuBeds === null || body.icuBeds === undefined ? null : Number(body.icuBeds);
   const totalBeds = Number.isInteger(totalBedsRaw) && totalBedsRaw >= 0 && totalBedsRaw <= 100000 ? totalBedsRaw : null;
   const icuBeds = Number.isInteger(icuBedsRaw) && icuBedsRaw >= 0 && icuBedsRaw <= 50000 ? icuBedsRaw : null;
+  const availBedsRaw = body.availableBeds === '' || body.availableBeds === null || body.availableBeds === undefined ? null : Number(body.availableBeds);
+  const availIcuRaw = body.availableIcuBeds === '' || body.availableIcuBeds === null || body.availableIcuBeds === undefined ? null : Number(body.availableIcuBeds);
+  const availableBeds = Number.isInteger(availBedsRaw) && availBedsRaw >= 0 && availBedsRaw <= 100000
+    ? availBedsRaw
+    : (totalBeds !== null ? Math.max(Math.floor(totalBeds * 0.25), 0) : null);
+  const availableIcuBeds = Number.isInteger(availIcuRaw) && availIcuRaw >= 0 && availIcuRaw <= 50000
+    ? availIcuRaw
+    : (icuBeds !== null ? Math.max(Math.floor(icuBeds * 0.25), 0) : null);
+  const ambRaw = body.ambulanceCount === '' || body.ambulanceCount === null || body.ambulanceCount === undefined ? 2 : Number(body.ambulanceCount);
+  const ambulanceCount = Number.isInteger(ambRaw) && ambRaw >= 0 && ambRaw <= 500 ? ambRaw : 2;
   const accreditation = typeof body.accreditation === 'string' && body.accreditation.trim() ? body.accreditation.trim().slice(0, 120) : null;
   const about = typeof body.about === 'string' && body.about.trim() ? body.about.trim().slice(0, 1000) : null;
   return {
     facilities: cleanList,
     facilitiesText: cleanList.length ? cleanList.join(', ') : null,
     totalBeds,
+    availableBeds,
     icuBeds,
+    availableIcuBeds,
+    ambulanceCount,
     accreditation,
     about
   };
@@ -1297,15 +1359,19 @@ async function fetchHospitalsWithFounders(currentHospitalId = null) {
   await ensureDashboardTables();
   const hasCurrent = currentHospitalId !== null && Number.isInteger(Number(currentHospitalId));
   const orderSql = hasCurrent
-    ? "ORDER BY (hospitals.id = ?) DESC, (hospitals.hospital_type = 'government') DESC, hospitals.name ASC"
-    : "ORDER BY (hospitals.hospital_type = 'government') DESC, hospitals.name ASC";
+    ? "ORDER BY (hospitals.id = ?) DESC, (hospitals.verification_status = 'Verified') DESC, (hospitals.hospital_type = 'government') DESC, hospitals.name ASC"
+    : "ORDER BY (hospitals.verification_status = 'Verified') DESC, (hospitals.hospital_type = 'government') DESC, hospitals.name ASC";
   const params = hasCurrent ? [Number(currentHospitalId)] : [];
   const [rows] = await db.execute(`
     SELECT hospitals.id, hospitals.name, hospitals.hospital_type AS hospitalType,
-           hospitals.address, hospitals.city, hospitals.state, hospitals.phone,
+           hospitals.address, hospitals.city, hospitals.district, hospitals.state, hospitals.phone,
            hospitals.facilities_text AS facilitiesText,
            hospitals.total_beds AS totalBeds,
+           hospitals.available_beds AS availableBeds,
            hospitals.icu_beds AS icuBeds,
+           hospitals.available_icu_beds AS availableIcuBeds,
+           hospitals.ambulance_count AS ambulanceCount,
+           hospitals.verification_status AS verificationStatus,
            hospitals.accreditation,
            hospitals.about,
            (hospitals.staff_pin_hash IS NOT NULL) AS pinConfigured,
@@ -1340,11 +1406,16 @@ async function fetchHospitalsWithFounders(currentHospitalId = null) {
     hospitalType: row.hospitalType,
     address: row.address,
     city: row.city,
+    district: row.district || row.city || null,
     state: row.state,
     phone: row.phone,
     facilities: row.facilitiesText ? row.facilitiesText.split(',').map((s) => s.trim()).filter(Boolean) : [],
     totalBeds: row.totalBeds !== null ? Number(row.totalBeds) : null,
+    availableBeds: row.availableBeds !== null ? Number(row.availableBeds) : null,
     icuBeds: row.icuBeds !== null ? Number(row.icuBeds) : null,
+    availableIcuBeds: row.availableIcuBeds !== null ? Number(row.availableIcuBeds) : null,
+    ambulanceCount: Number(row.ambulanceCount ?? 2),
+    verificationStatus: row.verificationStatus || 'Verified',
     accreditation: row.accreditation || null,
     about: row.about || null,
     doctorCount: Number(row.doctorCount || 0),
@@ -1361,10 +1432,208 @@ async function fetchHospitalsWithFounders(currentHospitalId = null) {
 app.get('/api/public/hospitals', async (req, res) => {
   try {
     const rows = await fetchHospitalsWithFounders(null);
-    res.json(rows);
+    const stateFilter = typeof req.query?.state === 'string' ? req.query.state.trim().toLowerCase() : '';
+    const districtFilter = typeof req.query?.district === 'string' ? req.query.district.trim().toLowerCase() : '';
+    const verifiedOnly = req.query?.verifiedOnly === '1' || req.query?.verifiedOnly === 'true';
+    const filtered = rows.filter((h) => {
+      if (stateFilter && stateFilter !== 'all' && (h.state || '').toLowerCase() !== stateFilter) return false;
+      if (districtFilter && districtFilter !== 'all' && (h.district || h.city || '').toLowerCase() !== districtFilter) return false;
+      if (verifiedOnly && h.verificationStatus !== 'Verified') return false;
+      return h.verificationStatus !== 'Suspended';
+    });
+    res.json(filtered);
   } catch (error) {
     console.error('Public hospitals fetch error:', error.message);
     res.status(500).json({ message: 'Hospitals could not be loaded.' });
+  }
+});
+
+app.get('/api/public/hospitals/:hospitalId/queue', async (req, res) => {
+  try {
+    await ensureAppointmentsTable();
+    const hospitalId = Number(req.params.hospitalId);
+    if (!Number.isInteger(hospitalId) || hospitalId < 1) {
+      return res.status(400).json({ message: 'Invalid hospital.' });
+    }
+    const today = localNowDateTime().date;
+    const [rows] = await db.execute(`
+      SELECT doctor_name AS doctor, department, appointment_type AS appointmentType,
+             token_number AS tokenNumber, queue_status AS queueStatus
+      FROM appointments
+      WHERE hospital_id = ? AND appointment_date = ? AND status <> 'Cancelled'
+      ORDER BY token_number ASC, id ASC
+    `, [hospitalId, today]);
+    const serving = rows.filter((r) => r.queueStatus === 'In Progress');
+    const waiting = rows.filter((r) => r.queueStatus === 'Waiting');
+    res.json({
+      date: today,
+      nowServing: serving.map((s) => ({
+        ...s,
+        tokenDisplay: formatTokenDisplay(s.appointmentType, s.tokenNumber)
+      })),
+      waitingCount: waiting.length,
+      totalToday: rows.length
+    });
+  } catch (error) {
+    console.error('Public queue fetch error:', error.message);
+    res.status(500).json({ message: 'Live queue could not be loaded.' });
+  }
+});
+
+app.post('/api/public/emergency-sos', async (req, res) => {
+  const body = req.body || {};
+  const hospitalId = Number(body.hospitalId);
+  const patientName = typeof body.patientName === 'string' ? body.patientName.trim().slice(0, 120) : '';
+  const patientPhone = normalizeMobilePhone(body.patientPhone);
+  const emergencyType = typeof body.emergencyType === 'string' ? body.emergencyType.trim().slice(0, 100) : 'Critical Emergency';
+  const pickupLocation = typeof body.pickupLocation === 'string' ? body.pickupLocation.trim().slice(0, 255) : '';
+  const needsAmbulance = body.needsAmbulance !== false;
+  const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 1000) : '';
+  const etaRaw = body.etaMinutes === '' || body.etaMinutes === undefined || body.etaMinutes === null ? 15 : Number(body.etaMinutes);
+  const etaMinutes = Number.isInteger(etaRaw) && etaRaw >= 1 && etaRaw <= 360 ? etaRaw : 15;
+
+  if (!Number.isInteger(hospitalId) || hospitalId < 1 || !patientName || !validMobilePhone(patientPhone)) {
+    return res.status(400).json({ message: 'Select a hospital and enter patient name and valid 10-digit mobile number.' });
+  }
+  try {
+    await ensureAuthTables();
+    await ensureEmergencyTable();
+    const [hRows] = await db.execute(
+      'SELECT id, name, phone, available_beds AS availableBeds, available_icu_beds AS availableIcuBeds FROM hospitals WHERE id = ? AND active = 1 LIMIT 1',
+      [hospitalId]
+    );
+    if (!hRows.length) return res.status(404).json({ message: 'Selected hospital was not found.' });
+    const loggedInPatient = await getPatientForToken(getPatientSessionToken(req));
+    const alertCode = `SOS-${Date.now().toString(36).toUpperCase().slice(-5)}-${randomBytes(2).toString('hex').toUpperCase()}`;
+    const initialStatus = needsAmbulance ? 'Reported' : 'Preparing ER';
+    await db.execute(`
+      INSERT INTO emergency_alerts
+      (alert_code, hospital_id, patient_account_id, patient_name, patient_phone, emergency_type, pickup_location, needs_ambulance, eta_minutes, notes, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, [alertCode, hospitalId, loggedInPatient ? loggedInPatient.id : null, patientName, patientPhone, emergencyType, pickupLocation || 'Direct arrival to Emergency', needsAmbulance ? 1 : 0, etaMinutes, notes || null, initialStatus]);
+    res.status(201).json({
+      id: alertCode,
+      hospitalId,
+      hospitalName: hRows[0].name,
+      hospitalPhone: hRows[0].phone,
+      availableBeds: hRows[0].availableBeds,
+      availableIcuBeds: hRows[0].availableIcuBeds,
+      emergencyType,
+      needsAmbulance,
+      etaMinutes,
+      status: initialStatus,
+      message: `Emergency SOS alert sent to ${hRows[0].name}. Their Emergency Desk has been notified of your arrival.`
+    });
+  } catch (error) {
+    console.error('Emergency SOS error:', error.message);
+    res.status(500).json({ message: 'Could not send emergency alert.' });
+  }
+});
+
+app.get('/api/public/patient/emergencies', async (req, res) => {
+  try {
+    await ensureAuthTables();
+    await ensureEmergencyTable();
+    const patient = await getPatientForToken(getPatientSessionToken(req));
+    if (!patient) return res.status(401).json({ message: 'Please sign in as a patient.' });
+    const [rows] = await db.execute(`
+      SELECT emergency_alerts.alert_code AS id, emergency_alerts.hospital_id AS hospitalId,
+             COALESCE(hospitals.name, 'Hospital') AS hospitalName, hospitals.phone AS hospitalPhone,
+             emergency_alerts.emergency_type AS emergencyType, emergency_alerts.pickup_location AS pickupLocation,
+             emergency_alerts.needs_ambulance AS needsAmbulance, emergency_alerts.eta_minutes AS etaMinutes,
+             emergency_alerts.status, emergency_alerts.assigned_ambulance AS assignedAmbulance,
+             DATE_FORMAT(emergency_alerts.created_at, '%Y-%m-%d %H:%i') AS createdAt
+      FROM emergency_alerts
+      LEFT JOIN hospitals ON hospitals.id = emergency_alerts.hospital_id
+      WHERE emergency_alerts.patient_account_id = ? OR emergency_alerts.patient_phone = ?
+      ORDER BY emergency_alerts.id DESC
+    `, [patient.id, patient.mobile_phone]);
+    res.json(rows.map((r) => ({ ...r, needsAmbulance: Boolean(r.needsAmbulance) })));
+  } catch (error) {
+    console.error('Patient emergencies fetch error:', error.message);
+    res.status(500).json({ message: 'Could not load emergency requests.' });
+  }
+});
+
+app.get('/api/public/patient/records', async (req, res) => {
+  try {
+    await ensureAuthTables();
+    await ensureMedicalRecordsTables();
+    const patient = await getPatientForToken(getPatientSessionToken(req));
+    if (!patient) return res.status(401).json({ message: 'Please sign in as a patient to view medical records.' });
+    const [rows] = await db.execute(`
+      SELECT medical_records.record_code AS id, medical_records.hospital_id AS hospitalId,
+             COALESCE(hospitals.name, 'Hospital') AS hospitalName,
+             medical_records.doctor_name AS doctorName, medical_records.record_type AS recordType,
+             medical_records.title, medical_records.diagnosis, medical_records.medications,
+             medical_records.lab_results AS labResults, medical_records.notes,
+             DATE_FORMAT(medical_records.created_at, '%Y-%m-%d') AS createdAt,
+             active_shares.share_code AS activeShareCode
+      FROM medical_records
+      LEFT JOIN hospitals ON hospitals.id = medical_records.hospital_id
+      LEFT JOIN (
+        SELECT record_id, MAX(share_code) AS share_code
+        FROM record_share_consents
+        WHERE active = 1 AND (expires_at IS NULL OR expires_at > NOW())
+        GROUP BY record_id
+      ) AS active_shares ON active_shares.record_id = medical_records.id
+      WHERE medical_records.patient_account_id = ? OR medical_records.patient_phone = ?
+      ORDER BY medical_records.id DESC
+    `, [patient.id, patient.mobile_phone]);
+    res.json(rows);
+  } catch (error) {
+    console.error('Patient records fetch error:', error.message);
+    res.status(500).json({ message: 'Could not load medical records.' });
+  }
+});
+
+app.post('/api/public/patient/records/:code/share', async (req, res) => {
+  const code = typeof req.params.code === 'string' ? req.params.code.trim() : '';
+  const targetHospitalName = typeof req.body?.targetHospitalName === 'string' ? req.body.targetHospitalName.trim().slice(0, 150) : '';
+  if (!code) return res.status(400).json({ message: 'Valid record code required.' });
+  try {
+    await ensureAuthTables();
+    await ensureMedicalRecordsTables();
+    const patient = await getPatientForToken(getPatientSessionToken(req));
+    if (!patient) return res.status(401).json({ message: 'Please sign in as a patient.' });
+    const [records] = await db.execute(
+      'SELECT id FROM medical_records WHERE record_code = ? AND (patient_account_id = ? OR patient_phone = ?) LIMIT 1',
+      [code, patient.id, patient.mobile_phone]
+    );
+    if (!records.length) return res.status(404).json({ message: 'Medical record not found for your account.' });
+    const shareCode = `SHR-${randomBytes(3).toString('hex').toUpperCase()}`;
+    await db.execute(
+      'INSERT INTO record_share_consents (share_code, patient_account_id, record_id, target_hospital_name, active, expires_at) VALUES (?, ?, ?, ?, 1, DATE_ADD(NOW(), INTERVAL 7 DAY))',
+      [shareCode, patient.id, records[0].id, targetHospitalName || null]
+    );
+    res.status(201).json({
+      recordCode: code,
+      shareCode,
+      message: `Consent share code ${shareCode} generated. Only a doctor with this code can view this record.`
+    });
+  } catch (error) {
+    console.error('Record share consent error:', error.message);
+    res.status(500).json({ message: 'Could not create consent share code.' });
+  }
+});
+
+app.patch('/api/public/patient/shares/:shareCode/revoke', async (req, res) => {
+  const shareCode = typeof req.params.shareCode === 'string' ? req.params.shareCode.trim() : '';
+  if (!shareCode) return res.status(400).json({ message: 'Valid share code required.' });
+  try {
+    await ensureAuthTables();
+    await ensureMedicalRecordsTables();
+    const patient = await getPatientForToken(getPatientSessionToken(req));
+    if (!patient) return res.status(401).json({ message: 'Please sign in as a patient.' });
+    const [result] = await db.execute(
+      'UPDATE record_share_consents SET active = 0 WHERE share_code = ? AND patient_account_id = ?',
+      [shareCode, patient.id]
+    );
+    if (!result.affectedRows) return res.status(404).json({ message: 'Share consent not found.' });
+    res.json({ shareCode, revoked: true, message: 'Sharing consent revoked immediately.' });
+  } catch (error) {
+    console.error('Revoke share error:', error.message);
+    res.status(500).json({ message: 'Could not revoke sharing consent.' });
   }
 });
 
@@ -1515,17 +1784,24 @@ app.get('/api/public/patient/appointments', async (req, res) => {
              appointments.department, DATE_FORMAT(appointments.appointment_date, '%Y-%m-%d') AS date,
              TIME_FORMAT(appointments.appointment_time, '%H:%i') AS time,
              appointments.status, appointments.appointment_type AS appointmentType,
+             appointments.token_number AS tokenNumber,
+             appointments.queue_status AS queueStatus,
              appointments.consultation_fee AS consultationFee,
              appointments.payment_status AS paymentStatus,
              appointments.payment_method AS paymentMethod,
              appointments.payment_reference AS paymentReference,
+             appointments.refund_reference AS refundReference,
+             appointments.refund_amount AS refundAmount,
              DATE_FORMAT(appointments.paid_at, '%Y-%m-%d') AS paidAt
       FROM appointments
       LEFT JOIN hospitals ON hospitals.id = appointments.hospital_id
       WHERE appointments.patient_account_id = ?
       ORDER BY appointments.created_at DESC, appointments.id DESC
     `, [patient.id]);
-    res.json(rows);
+    res.json(rows.map((r) => ({
+      ...r,
+      tokenDisplay: formatTokenDisplay(r.appointmentType, r.tokenNumber)
+    })));
   } catch (error) {
     console.error('Patient appointments fetch error:', error.message);
     res.status(500).json({ message: 'Could not load your appointments.' });
@@ -1535,38 +1811,110 @@ app.get('/api/public/patient/appointments', async (req, res) => {
 app.patch('/api/public/patient/appointments/:code/cancel', async (req, res) => {
   const code = typeof req.params.code === 'string' ? req.params.code.trim() : '';
   if (!code || code.length > 32) return res.status(400).json({ message: 'Valid booking reference required.' });
+  let connection;
   try {
     await ensureAuthTables();
     await ensureAppointmentsTable();
     const patient = await getPatientForToken(getPatientSessionToken(req));
     if (!patient) return res.status(401).json({ message: 'Please sign in as a patient.' });
-    const [existing] = await db.execute(
-      'SELECT id, status FROM appointments WHERE appointment_code = ? AND patient_account_id = ? LIMIT 1',
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    const [existing] = await connection.execute(
+      'SELECT id, hospital_id, patient_name, doctor_name, status, payment_status, payment_reference, refund_reference, consultation_fee FROM appointments WHERE appointment_code = ? AND patient_account_id = ? LIMIT 1 FOR UPDATE',
       [code, patient.id]
     );
-    if (!existing.length) return res.status(404).json({ message: 'Appointment not found.' });
-    if (existing[0].status !== 'Pending') {
-      return res.status(400).json({ message: 'Only pending appointments can be cancelled online.' });
+    if (!existing.length) {
+      await connection.rollback();
+      return res.status(404).json({ message: 'Appointment not found.' });
     }
-    await db.execute(
-      "UPDATE appointments SET status = 'Cancelled' WHERE appointment_code = ? AND patient_account_id = ?",
-      [code, patient.id]
-    );
-    res.json({ id: code, status: 'Cancelled' });
+    const retryFailedRefund = existing[0].status === 'Cancelled' && existing[0].payment_status === 'Refund Failed';
+    if (!['Pending', 'Confirmed'].includes(existing[0].status) && !retryFailedRefund) {
+      await connection.rollback();
+      return res.status(400).json({ message: 'This appointment is already cancelled.' });
+    }
+    const result = await cancelAndRefundAppointment(connection, existing[0], code);
+    await connection.commit();
+    res.json(result);
   } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
     console.error('Patient appointment cancel error:', error.message);
-    res.status(500).json({ message: 'Could not cancel this booking.' });
+    res.status(error.status || 500).json({ message: error.message || 'Could not cancel this booking.' });
+  } finally {
+    if (connection) connection.release();
   }
 });
 
-function normalizePaymentMethod(method) {
-  const clean = typeof method === 'string' ? method.trim() : '';
-  if (['UPI', 'Card', 'NetBanking'].includes(clean)) return clean;
-  return 'UPI';
+function formatTokenDisplay(appointmentType, tokenNumber) {
+  if (!tokenNumber) return null;
+  const prefix = appointmentType === 'emergency' ? 'EMG' : 'OPD';
+  return `${prefix}-${String(tokenNumber).padStart(2, '0')}`;
 }
 
-function createPaymentReference() {
-  return `PAY-${Date.now().toString(36).toUpperCase()}-${randomBytes(2).toString('hex').toUpperCase()}`;
+async function allocateNextToken(connection, hospitalId, appointmentDate) {
+  const [[row]] = await connection.execute(
+    'SELECT COALESCE(MAX(token_number), 0) + 1 AS nextToken FROM appointments WHERE hospital_id = ? AND appointment_date = ? FOR UPDATE',
+    [hospitalId, appointmentDate]
+  );
+  return Number(row?.nextToken || 1);
+}
+
+async function cancelAndRefundAppointment(connection, apptRow, appointmentCode) {
+  const wasPaid = ['Paid', 'Refund Failed'].includes(apptRow.payment_status) && Number(apptRow.consultation_fee || 0) > 0;
+  let refund = null;
+  if (wasPaid) {
+    if (!apptRow.payment_reference) {
+      throw httpError('This paid appointment has no verified Razorpay payment reference. Contact the hospital before cancelling.', 409);
+    }
+    refund = await razorpayRequest(`payments/${encodeURIComponent(apptRow.payment_reference)}/refund`, {
+      method: 'POST',
+      body: {
+        amount: Math.round(Number(apptRow.consultation_fee) * 100),
+        notes: { appointment_code: appointmentCode }
+      }
+    });
+    if (!refund.id || !['pending', 'processed'].includes(refund.status)) {
+      throw httpError('Razorpay did not confirm the refund request. The appointment was not cancelled.', 502);
+    }
+  }
+  const refundRef = refund?.id || null;
+  const refundAmount = wasPaid ? Number(apptRow.consultation_fee || 0) : 0;
+  await connection.execute(
+    `UPDATE appointments
+     SET status = 'Cancelled',
+         queue_status = 'Cancelled',
+         payment_status = IF(payment_status IN ('Paid', 'Refund Failed'), ?, payment_status),
+         refund_reference = COALESCE(?, refund_reference),
+         refunded_at = IF(? = 'Refunded', NOW(), refunded_at),
+         refund_amount = IF(? > 0, ?, refund_amount)
+     WHERE id = ?`,
+    [refund?.status === 'processed' ? 'Refunded' : 'Refund Pending', refundRef, refund?.status === 'processed' ? 'Refunded' : null, refundAmount, refundAmount, apptRow.id]
+  );
+  await connection.execute(
+    `UPDATE appointment_sms_notifications
+     SET status = 'failed', next_attempt_at = NULL, last_error = 'Appointment cancelled.'
+     WHERE appointment_id = ? AND status = 'pending'`,
+    [apptRow.id]
+  );
+  if (wasPaid && refund.status === 'processed') {
+    await connection.execute(
+      `UPDATE invoices
+       SET status = 'Cancelled'
+       WHERE hospital_id = ? AND patient_name = ? AND service LIKE ? AND status = 'Paid'
+       ORDER BY id DESC LIMIT 1`,
+      [apptRow.hospital_id, apptRow.patient_name, `Doctor Fee · ${apptRow.doctor_name}%`]
+    );
+  }
+  return {
+    id: appointmentCode,
+    status: 'Cancelled',
+    queueStatus: 'Cancelled',
+    paymentStatus: wasPaid ? (refund.status === 'processed' ? 'Refunded' : 'Refund Pending') : apptRow.payment_status,
+    refundReference: refundRef,
+    refundAmount,
+    message: wasPaid
+      ? `Appointment cancelled. Razorpay refund is ${refund.status === 'processed' ? 'processed' : 'pending'} (Ref: ${refundRef}).`
+      : 'Appointment cancelled.'
+  };
 }
 
 async function recordPaidDoctorFeeInvoice(connection, { hospitalId, patientName, doctorName, amount, paymentMethod }) {
@@ -1584,26 +1932,208 @@ async function recordPaidDoctorFeeInvoice(connection, { hospitalId, patientName,
   return invoiceNumber;
 }
 
-app.post('/api/public/patient/appointments/:code/pay', async (req, res) => {
+function isRazorpayConfigured() {
+  return Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET && process.env.RAZORPAY_WEBHOOK_SECRET);
+}
+
+async function razorpayRequest(resource, { method = 'GET', body } = {}) {
+  if (!isRazorpayConfigured()) {
+    throw httpError('Online payments are not configured. Add Razorpay credentials to the backend .env file.', 503);
+  }
+  let response;
+  try {
+    response = await fetch(`https://api.razorpay.com/v1/${resource}`, {
+      method,
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${process.env.RAZORPAY_KEY_ID}:${process.env.RAZORPAY_KEY_SECRET}`).toString('base64')}`,
+        ...(body ? { 'Content-Type': 'application/json' } : {})
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(15000)
+    });
+  } catch {
+    throw httpError('Could not reach Razorpay. Check the network connection and payment configuration.', 502);
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    console.error(`Razorpay request failed (${response.status}, code ${result.error?.code || 'unknown'}).`);
+    throw httpError('Razorpay could not process this request. No payment status was changed.', 502);
+  }
+  return result;
+}
+
+function isValidRazorpaySignature(message, signature, secret) {
+  if (typeof signature !== 'string' || !/^[a-f\d]{64}$/i.test(signature)) return false;
+  const expected = createHmac('sha256', secret).update(message).digest();
+  const actual = Buffer.from(signature, 'hex');
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+async function markAppointmentPaymentCaptured(orderId, payment) {
+  await ensureDashboardTables();
+  await ensureAppointmentsTable();
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      `SELECT id, appointment_code, hospital_id, patient_name, doctor_name, consultation_fee, status,
+              payment_status, payment_reference, razorpay_order_id
+       FROM appointments WHERE razorpay_order_id = ? LIMIT 1 FOR UPDATE`,
+      [orderId]
+    );
+    if (!rows.length) throw httpError('Payment order is not linked to an appointment.', 404);
+    const appointment = rows[0];
+    const expectedAmount = Math.round(Number(appointment.consultation_fee) * 100);
+    if (payment.order_id !== orderId || Number(payment.amount) !== expectedAmount || payment.currency !== 'INR' || payment.status !== 'captured') {
+      throw httpError('Razorpay payment details do not match this appointment.', 409);
+    }
+    if (['Paid', 'Refund Pending', 'Refunded', 'Refund Failed'].includes(appointment.payment_status)) {
+      if (appointment.payment_reference !== payment.id) {
+        throw httpError('A different payment has already been recorded for this appointment.', 409);
+      }
+      await connection.commit();
+      return { paymentStatus: appointment.payment_status, paymentReference: payment.id };
+    }
+    if (appointment.payment_status !== 'Unpaid') {
+      throw httpError('This appointment is not awaiting payment.', 409);
+    }
+    const paymentMethod = String(payment.method || 'Online').slice(0, 40);
+    if (appointment.status === 'Cancelled') {
+      let refundStatus = 'Refund Pending';
+      let refundId = null;
+      try {
+        const refund = await razorpayRequest(`payments/${encodeURIComponent(payment.id)}/refund`, {
+          method: 'POST',
+          body: {
+            amount: expectedAmount,
+            notes: { appointment_code: appointment.appointment_code }
+          }
+        });
+        if (refund.id && ['pending', 'processed'].includes(refund.status)) {
+          refundId = refund.id;
+          refundStatus = refund.status === 'processed' ? 'Refunded' : 'Refund Pending';
+        } else {
+          console.error(`Razorpay did not confirm the cancellation refund for ${appointment.razorpay_order_id}.`);
+        }
+      } catch (error) {
+        console.error(`Cancellation refund request failed for ${appointment.razorpay_order_id}:`, error.message);
+      }
+      await connection.execute(
+        `UPDATE appointments
+         SET payment_status = ?, payment_method = ?, payment_reference = ?, paid_at = NOW(),
+             refund_reference = ?, refund_amount = ?, refunded_at = IF(? = 'Refunded', NOW(), refunded_at)
+         WHERE id = ?`,
+        [refundStatus, paymentMethod, payment.id, refundId, Number(appointment.consultation_fee), refundStatus, appointment.id]
+      );
+      const invoiceNumber = await recordPaidDoctorFeeInvoice(connection, {
+        hospitalId: appointment.hospital_id,
+        patientName: appointment.patient_name,
+        doctorName: appointment.doctor_name,
+        amount: appointment.consultation_fee,
+        paymentMethod
+      });
+      if (refundStatus === 'Refunded') {
+        await connection.execute("UPDATE invoices SET status = 'Cancelled' WHERE invoice_number = ?", [invoiceNumber]);
+      }
+      await connection.commit();
+      return { paymentStatus: refundStatus, paymentReference: payment.id, paymentMethod };
+    }
+    await connection.execute(
+      `UPDATE appointments
+       SET payment_status = 'Paid', payment_method = ?, payment_reference = ?, paid_at = NOW()
+       WHERE id = ?`,
+      [paymentMethod, payment.id, appointment.id]
+    );
+    await recordPaidDoctorFeeInvoice(connection, {
+      hospitalId: appointment.hospital_id,
+      patientName: appointment.patient_name,
+      doctorName: appointment.doctor_name,
+      amount: appointment.consultation_fee,
+      paymentMethod
+    });
+    await connection.commit();
+    return { paymentStatus: 'Paid', paymentReference: payment.id, paymentMethod };
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+async function handleRazorpayWebhook(req, res) {
+  const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+  if (!secret) return res.status(503).json({ message: 'Razorpay webhook verification is not configured.' });
+  const signature = req.get('x-razorpay-signature');
+  if (!Buffer.isBuffer(req.body) || !isValidRazorpaySignature(req.body, signature, secret)) {
+    return res.status(400).json({ message: 'Invalid Razorpay webhook signature.' });
+  }
+  try {
+    const event = JSON.parse(req.body.toString('utf8'));
+    if (event.event === 'payment.captured') {
+      const payment = event.payload?.payment?.entity;
+      if (payment?.order_id && payment?.id) await markAppointmentPaymentCaptured(payment.order_id, payment);
+    } else if (event.event === 'refund.processed' || event.event === 'refund.failed') {
+      const refund = event.payload?.refund?.entity;
+      if (refund?.payment_id && refund?.id) {
+        await ensureAppointmentsTable();
+        const [rows] = await db.execute(
+          `SELECT id, hospital_id, patient_name, doctor_name, consultation_fee, refund_reference
+           FROM appointments
+           WHERE payment_reference = ? AND status = 'Cancelled'
+             AND payment_status IN ('Refund Pending', 'Refunded', 'Refund Failed')
+             AND (refund_reference = ? OR refund_reference IS NULL)
+           LIMIT 1`,
+          [refund.payment_id, refund.id]
+        );
+        if (!rows.length) {
+          console.warn(`Razorpay refund webhook did not match a pending appointment (${refund.id}).`);
+        } else {
+          const appointment = rows[0];
+          if (Number(refund.amount) !== Math.round(Number(appointment.consultation_fee) * 100)) {
+            console.warn(`Razorpay refund amount does not match appointment ${appointment.id} (${refund.id}).`);
+          } else {
+            const nextStatus = event.event === 'refund.processed' ? 'Refunded' : 'Refund Failed';
+            await db.execute(
+              `UPDATE appointments
+               SET payment_status = ?, refund_reference = ?, refunded_at = IF(? = 'Refunded', NOW(), refunded_at)
+               WHERE id = ? AND status = 'Cancelled'`,
+              [nextStatus, refund.id, nextStatus, appointment.id]
+            );
+            if (nextStatus === 'Refunded') {
+              await db.execute(
+                `UPDATE invoices
+                 SET status = 'Cancelled'
+                 WHERE hospital_id = ? AND patient_name = ? AND service LIKE ? AND status = 'Paid'
+                 ORDER BY id DESC LIMIT 1`,
+                [appointment.hospital_id, appointment.patient_name, `Doctor Fee · ${appointment.doctor_name}%`]
+              );
+            }
+          }
+        }
+      }
+    }
+    return res.json({ received: true });
+  } catch (error) {
+    console.error('Razorpay webhook processing error:', error.message);
+    return res.status(500).json({ message: 'Razorpay webhook could not be processed.' });
+  }
+}
+
+app.post('/api/public/patient/appointments/:code/payment-order', async (req, res) => {
   const code = typeof req.params.code === 'string' ? req.params.code.trim() : '';
   if (!code || code.length > 32) return res.status(400).json({ message: 'Valid booking reference required.' });
-  const paymentMethod = normalizePaymentMethod(req.body?.paymentMethod);
-
   let connection;
   try {
     await ensureAuthTables();
-    await ensureDashboardTables();
     await ensureAppointmentsTable();
     const patient = await getPatientForToken(getPatientSessionToken(req));
     if (!patient) return res.status(401).json({ message: 'Please sign in as a patient to pay online.' });
-
     connection = await db.getConnection();
     await connection.beginTransaction();
     const [rows] = await connection.execute(
-      `SELECT id, hospital_id, patient_name, doctor_name, consultation_fee, status, payment_status
-       FROM appointments
-       WHERE appointment_code = ? AND patient_account_id = ?
-       LIMIT 1 FOR UPDATE`,
+      `SELECT id, consultation_fee, status, payment_status, razorpay_order_id
+       FROM appointments WHERE appointment_code = ? AND patient_account_id = ? LIMIT 1 FOR UPDATE`,
       [code, patient.id]
     );
     if (!rows.length) {
@@ -1615,49 +2145,98 @@ app.post('/api/public/patient/appointments/:code/pay', async (req, res) => {
       await connection.rollback();
       return res.status(400).json({ message: 'Cancelled appointments cannot be paid.' });
     }
-    if (appt.payment_status === 'Paid' || appt.payment_status === 'Waived') {
+    if (appt.payment_status !== 'Unpaid') {
       await connection.rollback();
-      return res.status(400).json({ message: 'Doctor consultation fee is already settled for this appointment.' });
+      return res.status(400).json({ message: 'This appointment is not awaiting payment.' });
     }
-
     const feeNum = Number(appt.consultation_fee || 0);
-    const nextPaymentStatus = feeNum === 0 ? 'Waived' : 'Paid';
-    const nextPaymentMethod = feeNum === 0 ? 'Free / Govt Scheme' : paymentMethod;
-    const paymentReference = feeNum === 0 ? null : createPaymentReference();
-
-    await connection.execute(
-      `UPDATE appointments
-       SET payment_status = ?, payment_method = ?, payment_reference = ?, paid_at = IF(? = 'Paid', NOW(), NULL)
-       WHERE id = ?`,
-      [nextPaymentStatus, nextPaymentMethod, paymentReference, nextPaymentStatus, appt.id]
-    );
-    if (nextPaymentStatus === 'Paid') {
-      await recordPaidDoctorFeeInvoice(connection, {
-        hospitalId: appt.hospital_id,
-        patientName: appt.patient_name,
-        doctorName: appt.doctor_name,
-        amount: feeNum,
-        paymentMethod: nextPaymentMethod
+    if (!Number.isFinite(feeNum) || feeNum <= 0 || !Number.isSafeInteger(Math.round(feeNum * 100))) {
+      await connection.rollback();
+      return res.status(400).json({ message: 'This appointment does not have a payable consultation fee.' });
+    }
+    const order = appt.razorpay_order_id
+      ? await razorpayRequest(`orders/${encodeURIComponent(appt.razorpay_order_id)}`)
+      : await razorpayRequest('orders', {
+        method: 'POST',
+        body: {
+          amount: Math.round(feeNum * 100),
+          currency: 'INR',
+          receipt: code,
+          notes: { appointment_code: code }
+        }
       });
+    if (!order.id || Number(order.amount) !== Math.round(feeNum * 100) || order.currency !== 'INR') {
+      throw httpError('Razorpay returned an invalid payment order.', 502);
+    }
+    if (appt.razorpay_order_id && order.status === 'paid') {
+      throw httpError('This Razorpay order is already paid. Refresh your appointment list to verify its status.', 409);
+    }
+    if (!appt.razorpay_order_id) {
+      await connection.execute('UPDATE appointments SET razorpay_order_id = ? WHERE id = ?', [order.id, appt.id]);
     }
     await connection.commit();
-
     res.json({
       id: code,
-      consultationFee: appt.consultation_fee,
-      paymentStatus: nextPaymentStatus,
-      paymentMethod: nextPaymentMethod,
-      paymentReference,
-      message: nextPaymentStatus === 'Paid'
-        ? `Doctor fee ₹${feeNum.toLocaleString('en-IN')} paid successfully via ${nextPaymentMethod}.`
-        : 'Consultation is free (waived).'
+      keyId: process.env.RAZORPAY_KEY_ID,
+      orderId: order.id,
+      amount: Number(order.amount),
+      currency: order.currency,
+      patientName: patient.name,
+      patientEmail: patient.email || undefined,
+      patientPhone: patient.mobile_phone || undefined,
+      description: `OPD consultation · ${code}`
     });
   } catch (error) {
     if (connection) await connection.rollback().catch(() => {});
-    console.error('Patient appointment payment error:', error.message);
-    res.status(500).json({ message: 'Could not process doctor fee payment.' });
+    console.error('Patient payment order error:', error.message);
+    res.status(error.status || 500).json({ message: error.message || 'Could not create a Razorpay payment order.' });
   } finally {
     if (connection) connection.release();
+  }
+});
+
+app.post('/api/public/patient/appointments/:code/verify-payment', async (req, res) => {
+  const code = typeof req.params.code === 'string' ? req.params.code.trim() : '';
+  const orderId = typeof req.body?.razorpay_order_id === 'string' ? req.body.razorpay_order_id.trim() : '';
+  const paymentId = typeof req.body?.razorpay_payment_id === 'string' ? req.body.razorpay_payment_id.trim() : '';
+  const signature = req.body?.razorpay_signature;
+  if (!code || code.length > 32 || !orderId || !paymentId || typeof signature !== 'string') {
+    return res.status(400).json({ message: 'Razorpay payment details are incomplete.' });
+  }
+  if (!isRazorpayConfigured()) {
+    return res.status(503).json({ message: 'Online payments are not configured.' });
+  }
+  try {
+    await ensureAuthTables();
+    const patient = await getPatientForToken(getPatientSessionToken(req));
+    if (!patient) return res.status(401).json({ message: 'Please sign in as a patient to verify payment.' });
+    const [rows] = await db.execute(
+      'SELECT razorpay_order_id FROM appointments WHERE appointment_code = ? AND patient_account_id = ? LIMIT 1',
+      [code, patient.id]
+    );
+    if (!rows.length) return res.status(404).json({ message: 'Appointment not found.' });
+    if (rows[0].razorpay_order_id !== orderId) return res.status(409).json({ message: 'Payment order does not match this appointment.' });
+    if (!isValidRazorpaySignature(`${orderId}|${paymentId}`, signature, process.env.RAZORPAY_KEY_SECRET || '')) {
+      return res.status(400).json({ message: 'Razorpay payment signature is invalid.' });
+    }
+    const payment = await razorpayRequest(`payments/${encodeURIComponent(paymentId)}`);
+    const saved = await markAppointmentPaymentCaptured(orderId, payment);
+    res.json({
+      id: code,
+      paymentStatus: saved.paymentStatus,
+      paymentMethod: saved.paymentMethod || payment.method || 'Online',
+      paymentReference: saved.paymentReference,
+      message: saved.paymentStatus === 'Paid'
+        ? 'Razorpay confirmed the consultation payment.'
+        : saved.paymentStatus === 'Refunded'
+          ? 'Razorpay confirmed the payment and its automatic cancellation refund.'
+          : saved.paymentStatus === 'Refund Failed'
+            ? 'The payment was captured after cancellation, but its refund failed. Retry the refund from My Visits.'
+            : 'The payment was captured after cancellation; its refund is being processed.'
+    });
+  } catch (error) {
+    console.error('Patient payment verification error:', error.message);
+    res.status(error.status || 500).json({ message: error.message || 'Could not verify the Razorpay payment.' });
   }
 });
 
@@ -1675,8 +2254,6 @@ app.post('/api/public/appointments', async (req, res) => {
   const rawGender = typeof body.patientGender === 'string' ? body.patientGender.toLowerCase().trim() : '';
   const patientGender = ['male', 'female', 'other'].includes(rawGender) ? rawGender : 'other';
   const conditionDetails = typeof body.conditionDetails === 'string' ? body.conditionDetails.trim().slice(0, 5000) : '';
-  const payNow = Boolean(body.payNow);
-  const requestedMethod = normalizePaymentMethod(body.paymentMethod);
 
   if (!Number.isInteger(hospitalId) || hospitalId < 1 || !patient || patient.length > 150 ||
       !Number.isInteger(doctorId) || doctorId < 1 ||
@@ -1726,16 +2303,17 @@ app.post('/api/public/appointments', async (req, res) => {
     const effectivePhone = patientPhone || (loggedInPatient ? loggedInPatient.mobile_phone : '');
 
     const feeNum = Number(doctorRows[0].consultation_fee || 0);
-    const paymentStatus = feeNum === 0 ? 'Waived' : payNow ? 'Paid' : 'Unpaid';
-    const paymentMethod = feeNum === 0 ? 'Free / Govt Scheme' : payNow ? requestedMethod : 'Pay at Desk';
-    const paymentReference = paymentStatus === 'Paid' ? createPaymentReference() : null;
+    const paymentStatus = feeNum === 0 ? 'Waived' : 'Unpaid';
+    const paymentMethod = feeNum === 0 ? 'Free / Govt Scheme' : null;
+    const paymentReference = null;
 
+    const tokenNumber = await allocateNextToken(connection, hospitalId, appointmentDate);
     await connection.execute(`
       INSERT INTO appointments
-      (appointment_code, hospital_id, patient_account_id, admin_id, patient_name, patient_phone, sms_consent, doctor_name, department, appointment_type, consultation_fee, payment_status, payment_method, payment_reference, paid_at, appointment_date, appointment_time, status)
-      VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'Paid', NOW(), NULL), ?, ?, 'Pending')
+      (appointment_code, token_number, hospital_id, patient_account_id, admin_id, patient_name, patient_phone, sms_consent, doctor_name, department, appointment_type, consultation_fee, payment_status, payment_method, payment_reference, paid_at, appointment_date, appointment_time, status, queue_status)
+      VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'Paid', NOW(), NULL), ?, ?, 'Pending', 'Waiting')
     `, [
-      appointmentCode, hospitalId, loggedInPatient ? loggedInPatient.id : null, patient,
+      appointmentCode, tokenNumber, hospitalId, loggedInPatient ? loggedInPatient.id : null, patient,
       effectivePhone || null, effectivePhone ? 1 : 0,
       doctorRows[0].name, doctorRows[0].department, appointmentType, doctorRows[0].consultation_fee,
       paymentStatus, paymentMethod, paymentReference, paymentStatus,
@@ -1756,15 +2334,6 @@ app.post('/api/public/appointments', async (req, res) => {
         `Online booking (${appointmentCode}) via Patient Portal`
       ]
     );
-    if (paymentStatus === 'Paid') {
-      await recordPaidDoctorFeeInvoice(connection, {
-        hospitalId,
-        patientName: patient,
-        doctorName: doctorRows[0].name,
-        amount: feeNum,
-        paymentMethod
-      });
-    }
     await connection.commit();
 
     res.status(201).json({
@@ -1781,6 +2350,9 @@ app.post('/api/public/appointments', async (req, res) => {
       paymentStatus,
       paymentMethod,
       paymentReference,
+      tokenNumber,
+      tokenDisplay: formatTokenDisplay(appointmentType, tokenNumber),
+      queueStatus: 'Waiting',
       patientRecordId: patInsert.insertId,
       status: 'Pending'
     });
@@ -2121,6 +2693,22 @@ async function ensureAppointmentsTable() {
       if (!payRefCols.length) await db.query('ALTER TABLE appointments ADD COLUMN payment_reference VARCHAR(64) NULL AFTER payment_method');
       const [paidAtCols] = await db.query("SHOW COLUMNS FROM appointments LIKE 'paid_at'");
       if (!paidAtCols.length) await db.query('ALTER TABLE appointments ADD COLUMN paid_at TIMESTAMP NULL AFTER payment_reference');
+      const [razorpayOrderCols] = await db.query("SHOW COLUMNS FROM appointments LIKE 'razorpay_order_id'");
+      if (!razorpayOrderCols.length) {
+        await db.query('ALTER TABLE appointments ADD COLUMN razorpay_order_id VARCHAR(64) NULL AFTER payment_reference');
+        await db.query('ALTER TABLE appointments ADD KEY idx_appointments_razorpay_order (razorpay_order_id)');
+      }
+      const [tokenCols] = await db.query("SHOW COLUMNS FROM appointments LIKE 'token_number'");
+      if (!tokenCols.length) await db.query('ALTER TABLE appointments ADD COLUMN token_number INT UNSIGNED NULL AFTER appointment_code');
+      const [queueCols] = await db.query("SHOW COLUMNS FROM appointments LIKE 'queue_status'");
+      if (!queueCols.length) await db.query("ALTER TABLE appointments ADD COLUMN queue_status ENUM('Waiting', 'In Progress', 'Completed', 'Cancelled') NOT NULL DEFAULT 'Waiting' AFTER status");
+      await db.query("ALTER TABLE appointments MODIFY COLUMN payment_status ENUM('Unpaid', 'Paid', 'Waived', 'Refunded', 'Refund Pending', 'Refund Failed') NOT NULL DEFAULT 'Unpaid'");
+      const [refundRefCols] = await db.query("SHOW COLUMNS FROM appointments LIKE 'refund_reference'");
+      if (!refundRefCols.length) await db.query('ALTER TABLE appointments ADD COLUMN refund_reference VARCHAR(64) NULL AFTER paid_at');
+      const [refundedAtCols] = await db.query("SHOW COLUMNS FROM appointments LIKE 'refunded_at'");
+      if (!refundedAtCols.length) await db.query('ALTER TABLE appointments ADD COLUMN refunded_at TIMESTAMP NULL AFTER refund_reference');
+      const [refundAmtCols] = await db.query("SHOW COLUMNS FROM appointments LIKE 'refund_amount'");
+      if (!refundAmtCols.length) await db.query('ALTER TABLE appointments ADD COLUMN refund_amount DECIMAL(10,2) UNSIGNED NOT NULL DEFAULT 0 AFTER refunded_at');
       await db.query('UPDATE appointments SET admin_id = 1 WHERE admin_id IS NULL');
       await db.query('UPDATE appointments SET hospital_id = 1 WHERE hospital_id IS NULL');
 
@@ -2415,6 +3003,96 @@ async function ensureDashboardTables() {
     });
   }
   await dashboardTablesReady;
+}
+
+async function ensureEmergencyTable() {
+  await ensureAuthTables();
+  if (!emergencyTableReady) {
+    emergencyTableReady = (async () => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS emergency_alerts (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+          alert_code VARCHAR(32) NOT NULL,
+          hospital_id BIGINT UNSIGNED NOT NULL,
+          patient_account_id BIGINT UNSIGNED NULL,
+          patient_name VARCHAR(120) NOT NULL,
+          patient_phone VARCHAR(20) NOT NULL,
+          emergency_type VARCHAR(100) NOT NULL,
+          pickup_location VARCHAR(255) NULL,
+          needs_ambulance TINYINT(1) NOT NULL DEFAULT 1,
+          eta_minutes SMALLINT UNSIGNED NULL,
+          notes TEXT NULL,
+          status ENUM('Reported', 'Ambulance Dispatched', 'Preparing ER', 'Admitted', 'Closed') NOT NULL DEFAULT 'Reported',
+          assigned_ambulance VARCHAR(80) NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          UNIQUE KEY unique_alert_code (alert_code),
+          KEY idx_emergency_hospital (hospital_id, status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+    })().catch((err) => {
+      emergencyTableReady = null;
+      throw err;
+    });
+  }
+  await emergencyTableReady;
+}
+
+async function ensureMedicalRecordsTables() {
+  await ensureAuthTables();
+  if (!medicalRecordsTableReady) {
+    medicalRecordsTableReady = (async () => {
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS medical_records (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+          record_code VARCHAR(32) NOT NULL,
+          hospital_id BIGINT UNSIGNED NOT NULL,
+          patient_id BIGINT UNSIGNED NULL,
+          patient_account_id BIGINT UNSIGNED NULL,
+          patient_name VARCHAR(120) NOT NULL,
+          patient_phone VARCHAR(20) NULL,
+          doctor_name VARCHAR(120) NOT NULL,
+          record_type ENUM('Prescription', 'Lab Report', 'Medical History', 'Discharge Summary') NOT NULL DEFAULT 'Prescription',
+          title VARCHAR(180) NOT NULL,
+          diagnosis VARCHAR(255) NULL,
+          medications TEXT NULL,
+          lab_results TEXT NULL,
+          notes TEXT NULL,
+          created_by_admin_id BIGINT UNSIGNED NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          UNIQUE KEY unique_record_code (record_code),
+          KEY idx_med_records_hospital (hospital_id),
+          KEY idx_med_records_patient_phone (patient_phone)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS record_share_consents (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+          share_code VARCHAR(24) NOT NULL,
+          patient_account_id BIGINT UNSIGNED NOT NULL,
+          record_id BIGINT UNSIGNED NOT NULL,
+          target_hospital_name VARCHAR(150) NULL,
+          active TINYINT(1) NOT NULL DEFAULT 1,
+          expires_at DATETIME NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (id),
+          UNIQUE KEY unique_share_code (share_code),
+          KEY idx_share_record (record_id),
+          CONSTRAINT fk_share_record FOREIGN KEY (record_id) REFERENCES medical_records(id)
+            ON UPDATE CASCADE ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      const [targetHospCols] = await db.query("SHOW COLUMNS FROM record_share_consents LIKE 'target_hospital_id'");
+      if (!targetHospCols.length) {
+        await db.query('ALTER TABLE record_share_consents ADD COLUMN target_hospital_id BIGINT UNSIGNED NULL AFTER target_hospital_name');
+      }
+    })().catch((err) => {
+      medicalRecordsTableReady = null;
+      throw err;
+    });
+  }
+  await medicalRecordsTableReady;
 }
 
 async function ensurePatientsTable() {
@@ -2779,6 +3457,261 @@ app.post('/api/hospitals/:id/founder', async (req, res) => {
     res.status(500).json({ message: 'Could not assign Main Founder to this hospital.' });
   } finally {
     if (connection) connection.release();
+  }
+});
+
+// Live Bed, ICU & Ambulance updates by current hospital staff/Founder
+app.patch('/api/hospitals/current/beds', async (req, res) => {
+  const hospitalId = req.admin?.hospital_id;
+  if (!hospitalId) return res.status(401).json({ message: 'Please log in.' });
+  const totalBeds = Number(req.body?.totalBeds);
+  const availableBeds = Number(req.body?.availableBeds);
+  const icuBeds = Number(req.body?.icuBeds);
+  const availableIcuBeds = Number(req.body?.availableIcuBeds);
+  const ambulanceCount = req.body?.ambulanceCount === undefined ? null : Number(req.body.ambulanceCount);
+  if (!Number.isInteger(totalBeds) || totalBeds < 0 || !Number.isInteger(availableBeds) || availableBeds < 0 || availableBeds > totalBeds ||
+      !Number.isInteger(icuBeds) || icuBeds < 0 || !Number.isInteger(availableIcuBeds) || availableIcuBeds < 0 || availableIcuBeds > icuBeds) {
+    return res.status(400).json({ message: 'Enter valid Bed and ICU counts (available cannot exceed total).' });
+  }
+  try {
+    await ensureAuthTables();
+    await db.execute(
+      `UPDATE hospitals
+       SET total_beds = ?, available_beds = ?, icu_beds = ?, available_icu_beds = ?,
+           ambulance_count = COALESCE(?, ambulance_count)
+       WHERE id = ?`,
+      [totalBeds, availableBeds, icuBeds, availableIcuBeds, Number.isInteger(ambulanceCount) && ambulanceCount >= 0 ? ambulanceCount : null, hospitalId]
+    );
+    const list = await fetchHospitalsWithFounders(hospitalId);
+    res.json({ ...list.find((h) => Number(h.id) === Number(hospitalId)), message: 'Live Bed & ICU availability updated.' });
+  } catch (error) {
+    console.error('Beds update error:', error.message);
+    res.status(500).json({ message: 'Could not update live bed counts.' });
+  }
+});
+
+// Central Network & Verification Dashboard (Central Admin only)
+app.get('/api/central/network', async (req, res) => {
+  if (!req.admin?.is_central_admin) {
+    return res.status(403).json({ message: 'Only the Central Network Admin can access national analytics.' });
+  }
+  try {
+    const hospitals = await fetchHospitalsWithFounders(req.admin.hospital_id);
+    const [[totals]] = await db.query(`
+      SELECT
+        (SELECT COUNT(*) FROM hospitals WHERE active = 1) AS totalHospitals,
+        (SELECT COUNT(*) FROM hospitals WHERE active = 1 AND hospital_type = 'government') AS govtHospitals,
+        (SELECT COUNT(*) FROM hospitals WHERE active = 1 AND hospital_type = 'private') AS privateHospitals,
+        (SELECT COUNT(*) FROM hospitals WHERE active = 1 AND verification_status = 'Verified') AS verifiedHospitals,
+        (SELECT COUNT(*) FROM hospitals WHERE active = 1 AND verification_status = 'Pending') AS pendingHospitals,
+        (SELECT COALESCE(SUM(available_beds), 0) FROM hospitals WHERE active = 1) AS totalAvailableBeds,
+        (SELECT COALESCE(SUM(available_icu_beds), 0) FROM hospitals WHERE active = 1) AS totalAvailableIcuBeds,
+        (SELECT COUNT(*) FROM doctors WHERE employment_status = 'active') AS activeDoctors
+    `);
+    res.json({ summary: totals, hospitals });
+  } catch (error) {
+    console.error('Central network error:', error.message);
+    res.status(500).json({ message: 'Could not load All-India hospital network metrics.' });
+  }
+});
+
+app.patch('/api/central/hospitals/:id/verify', async (req, res) => {
+  if (!req.admin?.is_central_admin) {
+    return res.status(403).json({ message: 'Only the Central Network Admin can verify or suspend hospitals.' });
+  }
+  const hospitalId = Number(req.params.id);
+  const status = ['Verified', 'Pending', 'Suspended'].includes(req.body?.status) ? req.body.status : '';
+  if (!Number.isInteger(hospitalId) || hospitalId < 1 || !status) {
+    return res.status(400).json({ message: 'Provide a valid hospital ID and status (Verified, Pending, or Suspended).' });
+  }
+  try {
+    await ensureAuthTables();
+    const [result] = await db.execute('UPDATE hospitals SET verification_status = ? WHERE id = ?', [status, hospitalId]);
+    if (!result.affectedRows) return res.status(404).json({ message: 'Hospital not found.' });
+    const list = await fetchHospitalsWithFounders(req.admin.hospital_id);
+    const updated = list.find((h) => Number(h.id) === hospitalId);
+    res.json({ ...updated, message: `Hospital status updated to ${status}.` });
+  } catch (error) {
+    console.error('Hospital verification error:', error.message);
+    res.status(500).json({ message: 'Could not update hospital verification status.' });
+  }
+});
+
+// Hospital-scoped Emergency SOS & Ambulance Coordination
+app.get('/api/emergency-alerts', async (req, res) => {
+  try {
+    await ensureEmergencyTable();
+    const [rows] = await db.execute(`
+      SELECT alert_code AS id, patient_name AS patientName, patient_phone AS patientPhone,
+             emergency_type AS emergencyType, pickup_location AS pickupLocation,
+             needs_ambulance AS needsAmbulance, eta_minutes AS etaMinutes,
+             notes, status, assigned_ambulance AS assignedAmbulance,
+             DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') AS createdAt
+      FROM emergency_alerts
+      WHERE hospital_id = ?
+      ORDER BY (status = 'Closed') ASC, id DESC
+    `, [req.admin.hospital_id || 1]);
+    res.json(rows.map((r) => ({ ...r, needsAmbulance: Boolean(r.needsAmbulance) })));
+  } catch (error) {
+    console.error('Emergency alerts fetch error:', error.message);
+    res.status(500).json({ message: 'Could not load emergency arrival alerts.' });
+  }
+});
+
+app.patch('/api/emergency-alerts/:code', async (req, res) => {
+  const code = typeof req.params.code === 'string' ? req.params.code.trim() : '';
+  const status = ['Reported', 'Ambulance Dispatched', 'Preparing ER', 'Admitted', 'Closed'].includes(req.body?.status) ? req.body.status : '';
+  const assignedAmbulance = typeof req.body?.assignedAmbulance === 'string' ? req.body.assignedAmbulance.trim().slice(0, 80) : null;
+  if (!code || !status) return res.status(400).json({ message: 'Valid alert code and emergency status required.' });
+  try {
+    await ensureEmergencyTable();
+    const hospitalId = req.admin.hospital_id || 1;
+    const [result] = await db.execute(
+      'UPDATE emergency_alerts SET status = ?, assigned_ambulance = COALESCE(?, assigned_ambulance) WHERE alert_code = ? AND hospital_id = ?',
+      [status, assignedAmbulance || null, code, hospitalId]
+    );
+    if (!result.affectedRows) return res.status(404).json({ message: 'Emergency alert not found in your hospital.' });
+    res.json({ id: code, status, assignedAmbulance, message: `Emergency alert updated to ${status}.` });
+  } catch (error) {
+    console.error('Emergency alert update error:', error.message);
+    res.status(500).json({ message: 'Could not update emergency alert.' });
+  }
+});
+
+// Hospital-scoped Digital Medical Records + Patient-Consent Share Redemption
+app.get('/api/medical-records', async (req, res) => {
+  try {
+    await ensureMedicalRecordsTables();
+    const hospitalId = req.admin.hospital_id || 1;
+    const [ownRows] = await db.execute(`
+      SELECT mr.record_code AS id, mr.patient_id AS patientId, mr.patient_name AS patientName,
+             mr.patient_phone AS patientPhone, mr.doctor_name AS doctorName,
+             mr.record_type AS recordType, mr.title, mr.diagnosis, mr.medications,
+             mr.lab_results AS labResults, mr.notes,
+             COALESCE(h.name, 'Own Hospital') AS hospitalName,
+             0 AS isShared,
+             DATE_FORMAT(mr.created_at, '%Y-%m-%d') AS createdAt,
+             mr.id AS sortId
+      FROM medical_records AS mr
+      LEFT JOIN hospitals AS h ON h.id = mr.hospital_id
+      WHERE mr.hospital_id = ?
+      ORDER BY mr.id DESC
+    `, [hospitalId]);
+    const [sharedRows] = await db.execute(`
+      SELECT mr.record_code AS id, mr.patient_id AS patientId, mr.patient_name AS patientName,
+             mr.patient_phone AS patientPhone, mr.doctor_name AS doctorName,
+             mr.record_type AS recordType, mr.title, mr.diagnosis, mr.medications,
+             mr.lab_results AS labResults, mr.notes,
+             COALESCE(h.name, 'Origin Hospital') AS hospitalName,
+             1 AS isShared,
+             DATE_FORMAT(mr.created_at, '%Y-%m-%d') AS createdAt,
+             mr.id AS sortId
+      FROM record_share_consents AS rsc
+      INNER JOIN medical_records AS mr ON mr.id = rsc.record_id
+      LEFT JOIN hospitals AS h ON h.id = mr.hospital_id
+      WHERE rsc.target_hospital_id = ? AND rsc.active = 1
+        AND (rsc.expires_at IS NULL OR rsc.expires_at > NOW())
+        AND mr.hospital_id <> ?
+      ORDER BY rsc.id DESC
+    `, [hospitalId, hospitalId]);
+    const combined = [...sharedRows, ...ownRows].map(({ sortId, ...rest }) => ({
+      ...rest,
+      isShared: Boolean(rest.isShared)
+    }));
+    res.json(combined);
+  } catch (error) {
+    console.error('Medical records fetch error:', error.message);
+    res.status(500).json({ message: 'Could not load medical records.' });
+  }
+});
+
+app.post('/api/medical-records', async (req, res) => {
+  const body = req.body || {};
+  const patientId = body.patientId ? Number(body.patientId) : null;
+  const patientName = typeof body.patientName === 'string' ? body.patientName.trim().slice(0, 120) : '';
+  const patientPhone = normalizeMobilePhone(body.patientPhone);
+  const doctorName = typeof body.doctorName === 'string' && body.doctorName.trim() ? body.doctorName.trim().slice(0, 120) : req.admin.name;
+  const recordType = ['Prescription', 'Lab Report', 'Medical History', 'Discharge Summary'].includes(body.recordType) ? body.recordType : 'Prescription';
+  const title = typeof body.title === 'string' ? body.title.trim().slice(0, 180) : '';
+  const diagnosis = typeof body.diagnosis === 'string' ? body.diagnosis.trim().slice(0, 255) : '';
+  const medications = typeof body.medications === 'string' ? body.medications.trim().slice(0, 5000) : '';
+  const labResults = typeof body.labResults === 'string' ? body.labResults.trim().slice(0, 5000) : '';
+  const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 5000) : '';
+
+  if (!patientName || !title) {
+    return res.status(400).json({ message: 'Patient name and record title are required.' });
+  }
+  try {
+    await ensureMedicalRecordsTables();
+    const hospitalId = req.admin.hospital_id || 1;
+    let resolvedName = patientName;
+    let resolvedPhone = patientPhone;
+    if (patientId) {
+      const [pRows] = await db.execute('SELECT id, name, phone FROM patients WHERE id = ? AND hospital_id = ? LIMIT 1', [patientId, hospitalId]);
+      if (!pRows.length) return res.status(404).json({ message: 'Patient not found in your hospital.' });
+      resolvedName = pRows[0].name;
+      resolvedPhone = resolvedPhone || normalizeMobilePhone(pRows[0].phone || '');
+    }
+    let patientAccountId = null;
+    if (resolvedPhone) {
+      const [acctRows] = await db.execute('SELECT id FROM patient_accounts WHERE mobile_phone = ? LIMIT 1', [resolvedPhone]);
+      if (acctRows.length) patientAccountId = acctRows[0].id;
+    }
+    const recordCode = `REC-${Date.now().toString(36).toUpperCase().slice(-5)}-${randomBytes(2).toString('hex').toUpperCase()}`;
+    await db.execute(`
+      INSERT INTO medical_records
+      (record_code, hospital_id, patient_id, patient_account_id, patient_name, patient_phone, doctor_name, record_type, title, diagnosis, medications, lab_results, notes, created_by_admin_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, [recordCode, hospitalId, patientId, patientAccountId, resolvedName, resolvedPhone || null, doctorName, recordType, title, diagnosis || null, medications || null, labResults || null, notes || null, req.admin.id]);
+    res.status(201).json({
+      id: recordCode,
+      patientId,
+      patientName: resolvedName,
+      patientPhone: resolvedPhone || '',
+      doctorName,
+      recordType,
+      title,
+      diagnosis,
+      medications,
+      labResults,
+      notes,
+      createdAt: localNowDateTime().date
+    });
+  } catch (error) {
+    console.error('Create medical record error:', error.message);
+    res.status(500).json({ message: 'Could not save medical record.' });
+  }
+});
+
+app.post('/api/medical-records/redeem-share', async (req, res) => {
+  const shareCode = typeof req.body?.shareCode === 'string' ? req.body.shareCode.trim().toUpperCase() : '';
+  if (!shareCode) return res.status(400).json({ message: 'Enter a patient consent share code (e.g. SHR-XXXXXX).' });
+  try {
+    await ensureMedicalRecordsTables();
+    const [rows] = await db.execute(`
+      SELECT mr.record_code AS id, COALESCE(h.name, 'Hospital') AS hospitalName,
+             mr.patient_name AS patientName, mr.doctor_name AS doctorName,
+             mr.record_type AS recordType, mr.title, mr.diagnosis,
+             mr.medications, mr.lab_results AS labResults, mr.notes,
+             DATE_FORMAT(mr.created_at, '%Y-%m-%d') AS createdAt,
+             rsc.share_code AS shareCode
+      FROM record_share_consents AS rsc
+      INNER JOIN medical_records AS mr ON mr.id = rsc.record_id
+      LEFT JOIN hospitals AS h ON h.id = mr.hospital_id
+      WHERE rsc.share_code = ? AND rsc.active = 1 AND (rsc.expires_at IS NULL OR rsc.expires_at > NOW())
+      LIMIT 1
+    `, [shareCode]);
+    if (!rows.length) {
+      return res.status(404).json({ message: 'Share code is invalid, expired, or consent was revoked by the patient.' });
+    }
+    await db.execute(
+      'UPDATE record_share_consents SET target_hospital_id = ? WHERE share_code = ?',
+      [req.admin.hospital_id || 1, shareCode]
+    );
+    res.json({ sharedRecord: { ...rows[0], isShared: true }, message: 'Patient-consented record loaded.' });
+  } catch (error) {
+    console.error('Redeem share error:', error.message);
+    res.status(500).json({ message: 'Could not verify share code.' });
   }
 });
 
@@ -3384,13 +4317,16 @@ const [rows] = await db.execute(`
 SELECT appointment_code AS id, patient_name AS patient, doctor_name AS doctor,
 department, DATE_FORMAT(appointment_date, '%Y-%m-%d') AS date,
 TIME_FORMAT(appointment_time, '%H:%i') AS time, status,
-appointment_type AS appointmentType, consultation_fee AS consultationFee,
-payment_status AS paymentStatus, payment_method AS paymentMethod, payment_reference AS paymentReference
+appointment_type AS appointmentType, token_number AS tokenNumber,
+queue_status AS queueStatus, consultation_fee AS consultationFee,
+payment_status AS paymentStatus, payment_method AS paymentMethod,
+payment_reference AS paymentReference, refund_reference AS refundReference,
+refund_amount AS refundAmount
 FROM appointments
 WHERE hospital_id = ?
-ORDER BY appointment_date DESC, appointment_time ASC, id DESC
+ORDER BY appointment_date DESC, token_number ASC, appointment_time ASC, id DESC
 `, [req.admin.hospital_id || 1]);
-res.json(rows);
+res.json(rows.map((r) => ({ ...r, tokenDisplay: formatTokenDisplay(r.appointmentType, r.tokenNumber) })));
 } catch (error) {
 console.error('Appointments fetch error:', error.message);
 res.status(500).json({ message: 'Appointments load nahi ho paaye.' });
@@ -3451,12 +4387,13 @@ const demoSmsMode = isDemoSmsEnabled();
 const notificationStatus = demoSmsMode ? 'simulated' : 'pending';
 try {
   await connection.beginTransaction();
+  const tokenNumber = await allocateNextToken(connection, req.admin.hospital_id || 1, bookingDate);
   const [appointmentResult] = await connection.execute(`
     INSERT INTO appointments (
-      admin_id, hospital_id, appointment_code, patient_name, patient_phone, sms_consent,
-      doctor_name, department, appointment_type, consultation_fee, payment_status, appointment_date, appointment_time
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `, [adminId, req.admin.hospital_id || 1, appointmentCode, patient, smsConsent ? patientPhone : null, smsConsent ? 1 : 0,
+      admin_id, hospital_id, appointment_code, token_number, patient_name, patient_phone, sms_consent,
+      doctor_name, department, appointment_type, consultation_fee, payment_status, appointment_date, appointment_time, queue_status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Waiting')
+  `, [adminId, req.admin.hospital_id || 1, appointmentCode, tokenNumber, patient, smsConsent ? patientPhone : null, smsConsent ? 1 : 0,
       doctor, department, appointmentType, doctorRows[0].consultation_fee,
       Number(doctorRows[0].consultation_fee || 0) === 0 ? 'Waived' : 'Unpaid',
       bookingDate, `${bookingTime}:00`]);
@@ -3513,6 +4450,8 @@ date: bookingDate,
 time: bookingTime,
 status: 'Pending',
 appointmentType,
+tokenNumber: appointmentResult.insertId ? undefined : null,
+queueStatus: 'Waiting',
 consultationFee: doctorRows[0].consultation_fee,
 paymentStatus: Number(doctorRows[0].consultation_fee || 0) === 0 ? 'Waived' : 'Unpaid',
 paymentMethod: null,
@@ -3525,7 +4464,7 @@ res.status(500).json({ message: 'Appointment database mein save nahi ho paayi.' 
 }
 });
 
-// Update an appointment's booking status
+// Update an appointment's booking status (with automatic refund on paid cancellation)
 app.patch('/api/appointments/:code', async (req, res) => {
 const code = typeof req.params.code === 'string' ? req.params.code.trim() : '';
 const status = typeof req.body?.status === 'string' ? req.body.status : '';
@@ -3533,37 +4472,80 @@ if (!code || code.length > 32 || !['Pending', 'Confirmed', 'Cancelled'].includes
 return res.status(400).json({ message: 'Valid appointment code and status required hain.' });
 }
 
+let connection;
 try {
 await ensureAppointmentsTable();
 if (!req.admin?.id) return res.status(401).json({ message: 'Please log in to continue.' });
-const adminId = req.admin.id;
 const hospitalId = req.admin.hospital_id || 1;
-const [existing] = await db.execute('SELECT id FROM appointments WHERE appointment_code = ? AND hospital_id = ? LIMIT 1', [code, hospitalId]);
-if (!existing.length) return res.status(403).json({ message: 'Appointment nahi mila ya aapko ise update karne ki permission nahi hai.' });
-
-await db.execute('UPDATE appointments SET status = ? WHERE appointment_code = ? AND hospital_id = ?', [status, code, hospitalId]);
-if (status === 'Cancelled') {
-  await db.execute(`
-    UPDATE appointment_sms_notifications
-    SET status = 'failed', next_attempt_at = NULL, last_error = 'Appointment cancelled.'
-    WHERE appointment_id = (SELECT id FROM appointments WHERE appointment_code = ? LIMIT 1)
-      AND status = 'pending'
-  `, [code]);
+connection = await db.getConnection();
+await connection.beginTransaction();
+const [existing] = await connection.execute(
+  'SELECT id, hospital_id, patient_name, doctor_name, status, payment_status, payment_reference, refund_reference, consultation_fee FROM appointments WHERE appointment_code = ? AND hospital_id = ? LIMIT 1 FOR UPDATE',
+  [code, hospitalId]
+);
+if (!existing.length) {
+  await connection.rollback();
+  return res.status(403).json({ message: 'Appointment nahi mila ya aapko ise update karne ki permission nahi hai.' });
 }
-const [rows] = await db.execute(`
+
+if (status === 'Cancelled') {
+  await cancelAndRefundAppointment(connection, existing[0], code);
+} else {
+  await connection.execute('UPDATE appointments SET status = ? WHERE appointment_code = ? AND hospital_id = ?', [status, code, hospitalId]);
+}
+const [rows] = await connection.execute(`
   SELECT appointment_code AS id, patient_name AS patient, doctor_name AS doctor,
   department, DATE_FORMAT(appointment_date, '%Y-%m-%d') AS date,
   TIME_FORMAT(appointment_time, '%H:%i') AS time, status,
-  appointment_type AS appointmentType, consultation_fee AS consultationFee,
-  payment_status AS paymentStatus, payment_method AS paymentMethod, payment_reference AS paymentReference
+  appointment_type AS appointmentType, token_number AS tokenNumber,
+  queue_status AS queueStatus, consultation_fee AS consultationFee,
+  payment_status AS paymentStatus, payment_method AS paymentMethod,
+  payment_reference AS paymentReference, refund_reference AS refundReference,
+  refund_amount AS refundAmount
   FROM appointments WHERE appointment_code = ? AND hospital_id = ? LIMIT 1
 `, [code, hospitalId]);
+await connection.commit();
 if (!rows.length) return res.status(404).json({ message: 'Appointment nahi mila.' });
-res.json(rows[0]);
+res.json({ ...rows[0], tokenDisplay: formatTokenDisplay(rows[0].appointmentType, rows[0].tokenNumber) });
 } catch (error) {
+if (connection) await connection.rollback().catch(() => {});
 console.error('Appointment status update error:', error.message);
-res.status(500).json({ message: 'Appointment status update nahi ho paaya.' });
+res.status(error.status || 500).json({ message: error.message || 'Appointment status update nahi ho paaya.' });
+} finally {
+if (connection) connection.release();
 }
+});
+
+app.patch('/api/appointments/:code/queue', async (req, res) => {
+  const code = typeof req.params.code === 'string' ? req.params.code.trim() : '';
+  const queueStatus = ['Waiting', 'In Progress', 'Completed', 'Cancelled'].includes(req.body?.queueStatus) ? req.body.queueStatus : '';
+  if (!code || !queueStatus) return res.status(400).json({ message: 'Valid appointment code and queueStatus required.' });
+  try {
+    await ensureAppointmentsTable();
+    const hospitalId = req.admin.hospital_id || 1;
+    const [result] = await db.execute(
+      `UPDATE appointments
+       SET queue_status = ?,
+           status = IF(? IN ('In Progress', 'Completed') AND status = 'Pending', 'Confirmed', status)
+       WHERE appointment_code = ? AND hospital_id = ?`,
+      [queueStatus, queueStatus, code, hospitalId]
+    );
+    if (!result.affectedRows) return res.status(404).json({ message: 'Appointment not found in your hospital.' });
+    const [rows] = await db.execute(`
+      SELECT appointment_code AS id, patient_name AS patient, doctor_name AS doctor,
+      department, DATE_FORMAT(appointment_date, '%Y-%m-%d') AS date,
+      TIME_FORMAT(appointment_time, '%H:%i') AS time, status,
+      appointment_type AS appointmentType, token_number AS tokenNumber,
+      queue_status AS queueStatus, consultation_fee AS consultationFee,
+      payment_status AS paymentStatus, payment_method AS paymentMethod,
+      payment_reference AS paymentReference, refund_reference AS refundReference
+      FROM appointments WHERE appointment_code = ? AND hospital_id = ? LIMIT 1
+    `, [code, hospitalId]);
+    res.json({ ...rows[0], tokenDisplay: formatTokenDisplay(rows[0].appointmentType, rows[0].tokenNumber) });
+  } catch (error) {
+    console.error('Queue status update error:', error.message);
+    res.status(500).json({ message: 'Could not update token queue status.' });
+  }
 });
 app.get('/health', (req, res) => res.json({ status: 'ok', time: new Date().toISOString() }));
 
